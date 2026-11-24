@@ -5,7 +5,9 @@ namespace App\Controllers;
 use App\Core\Auth;
 use App\Core\Controller;
 use App\Models\DisciplineAudition;
+use App\Models\Ecole;
 use App\Models\NotificationAccess;
+use App\Models\PlatformContact;
 use App\Models\SchoolMessage;
 use App\Models\UserMessage;
 use App\Models\User;
@@ -384,6 +386,27 @@ class MessagesController extends Controller
         }
 
         UserMessage::markRead($messageId, (int) $user['id']);
+        if (($message['type'] ?? '') === 'subscription_expiry_notice') {
+            if (($user['role'] ?? '') === 'super_admin') {
+                $schoolId = Ecole::getSchoolIdForSubscription((int) $message['reference_id']);
+                $this->redirect('/ecoles/subscriptions' . ($schoolId ? '?ecole_id=' . $schoolId : ''));
+                return;
+            }
+            if (in_array(($user['role'] ?? ''), ['ecole_admin', 'promoteur_école', 'promoteur_ecole'], true)) {
+                $this->redirect('/ecoles/subscriptions');
+                return;
+            }
+        }
+
+        if (in_array((string) ($message['type'] ?? ''), ['contact_kc_sma', 'contact_kc_sma_reply'], true)) {
+            $contactMessageId = (int) $message['reference_id'];
+            if (($message['type'] ?? '') === 'contact_kc_sma_reply') {
+                $contactMessageId = PlatformContact::getMessageIdForReply($contactMessageId) ?? 0;
+            }
+            $this->redirect($contactMessageId > 0 ? '/contact?id=' . $contactMessageId : '/contact');
+            return;
+        }
+
         if (
             in_array(
                 (string) ($message['type'] ?? ''),

@@ -1226,6 +1226,7 @@ class EcolesController extends Controller
             'modules' => $this->getModulesForRole($user['role'] ?? 'default'),
             'school' => $school,
             'subscription' => $ecoleId > 0 ? Ecole::getLatestSubscription($ecoleId) : null,
+            'platformContact' => User::getPlatformContactDetails(),
         ]);
     }
 

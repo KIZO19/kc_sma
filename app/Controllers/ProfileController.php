@@ -17,6 +17,14 @@ class ProfileController extends Controller
 
         $user = Auth::refresh() ?: Auth::user();
         $role = $user['role'] ?? 'default';
+        if ($role === 'super_admin') {
+            $platformContact = User::getPlatformContactDetails();
+            $user = User::findById((int) ($user['id'] ?? 0)) ?: $user;
+            if ($platformContact !== null) {
+                $user['telephone_contact'] = $platformContact['telephone_contact'] ?? '';
+                $user['email_contact'] = $platformContact['email_contact'] ?? '';
+            }
+        }
         $modules = $this->getModulesForRole($role);
         $student = null;
         $studentClass = null;
@@ -43,7 +51,7 @@ class ProfileController extends Controller
         $profileOld = $_SESSION['profile_old'] ?? [];
         unset($_SESSION['profile_old']);
         if (is_array($user)) {
-            foreach (['nom_complet', 'identifiant'] as $field) {
+            foreach (['nom_complet', 'identifiant', 'telephone_contact', 'email_contact'] as $field) {
                 if (array_key_exists($field, $profileOld)) {
                     $user[$field] = $profileOld[$field];
                 }
@@ -110,11 +118,14 @@ class ProfileController extends Controller
         $user = Auth::refresh() ?: Auth::user();
         $id = (int) ($user['id'] ?? 0);
         $isStudent = in_array($user['role'] ?? '', ['eleve_ecole', 'eleve_école'], true);
+        $isSuperAdmin = ($user['role'] ?? '') === 'super_admin';
 
         $nomComplet = trim($_POST['nom_complet'] ?? '');
         $identifiant = $isStudent
             ? (string) ($user['identifiant'] ?? '')
             : trim($_POST['identifiant'] ?? '');
+        $telephoneContact = trim((string) ($_POST['telephone_contact'] ?? ''));
+        $emailContact = trim((string) ($_POST['email_contact'] ?? ''));
         $motDePasse = $_POST['mot_de_passe'] ?? '';
         $motDePasseConfirm = $_POST['mot_de_passe_confirm'] ?? '';
 
@@ -145,16 +156,39 @@ class ProfileController extends Controller
             }
         }
 
+        if ($isSuperAdmin) {
+            if (
+                $telephoneContact === ''
+                || strlen($telephoneContact) > 30
+                || preg_match('/^\+?[0-9\s().-]+$/', $telephoneContact) !== 1
+            ) {
+                $errors[] = 'Saisissez un numéro de téléphone valide de 30 caractères maximum.';
+            }
+            if (
+                $emailContact === ''
+                || strlen($emailContact) > 255
+                || filter_var($emailContact, FILTER_VALIDATE_EMAIL) === false
+            ) {
+                $errors[] = 'Saisissez une adresse courriel valide de 255 caractères maximum.';
+            }
+        }
+
         if ($motDePasse !== '' && $motDePasse !== $motDePasseConfirm) {
             $errors[] = 'Les mots de passe ne correspondent pas.';
         }
 
+        $profileOldInput = [
+            'nom_complet' => $nomComplet,
+            'identifiant' => $identifiant,
+        ];
+        if ($isSuperAdmin) {
+            $profileOldInput['telephone_contact'] = $telephoneContact;
+            $profileOldInput['email_contact'] = $emailContact;
+        }
+
         if (!empty($errors)) {
             $_SESSION['profile_errors'] = $errors;
-            $_SESSION['profile_old'] = [
-                'nom_complet' => $nomComplet,
-                'identifiant' => $identifiant,
-            ];
+            $_SESSION['profile_old'] = $profileOldInput;
             $this->redirect('/profile');
         }
 
@@ -178,10 +212,7 @@ class ProfileController extends Controller
 
         if (!empty($errors)) {
             $_SESSION['profile_errors'] = $errors;
-            $_SESSION['profile_old'] = [
-                'nom_complet' => $nomComplet,
-                'identifiant' => $identifiant,
-            ];
+            $_SESSION['profile_old'] = $profileOldInput;
             $this->redirect('/profile');
         }
 
@@ -239,6 +270,16 @@ class ProfileController extends Controller
                     error_log('ProfileController::update could not remove old avatar: ' . $otherPath);
                 }
             }
+        }
+
+        if (
+            $isSuperAdmin
+            && !User::updatePlatformContactDetails($telephoneContact, $emailContact)
+        ) {
+            $_SESSION['profile_errors'] = [
+                'Le profil a été enregistré, mais les coordonnées publiques de KC_SMA n’ont pas pu être mises à jour.'
+            ];
+            $this->redirect('/profile');
         }
 
         $updatedUser = User::findById($id);

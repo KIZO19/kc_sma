@@ -361,10 +361,59 @@ class Ecole
         }
 
         return [
+            'subscription_id' => (int) $subscription['id'],
+            'school_id' => $ecoleId,
             'plan_name' => $subscription['nom_plan'] ?? 'Abonnement',
             'date_fin' => $dateFin->format('Y-m-d'),
             'days_remaining' => $daysRemaining,
         ];
+    }
+
+    public static function getSubscriptionsExpiringWithin(int $daysAhead = 14): array
+    {
+        self::ensureSubscriptionDetails();
+        $daysAhead = max(0, min(365, $daysAhead));
+        $stmt = Database::getConnection()->query(
+            "SELECT a.id AS subscription_id, a.ecole_id AS school_id,
+                    e.nom_etablissement AS school_name,
+                    COALESCE(p.nom_plan, 'Abonnement') AS plan_name,
+                    a.date_fin,
+                    DATEDIFF(a.date_fin, CURRENT_DATE) AS days_remaining
+             FROM abonnements_ecoles a
+             INNER JOIN ecoles e ON e.id = a.ecole_id
+             LEFT JOIN plans_abonnement p ON p.id = a.plan_id
+             WHERE a.statut_abonnement = 'Actif'
+               AND a.date_debut <= CURRENT_DATE
+               AND a.date_fin >= CURRENT_DATE
+               AND a.date_fin <= DATE_ADD(CURRENT_DATE, INTERVAL {$daysAhead} DAY)
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM abonnements_ecoles newer
+                   WHERE newer.ecole_id = a.ecole_id
+                     AND (
+                         newer.date_debut > a.date_debut
+                         OR (newer.date_debut = a.date_debut AND newer.id > a.id)
+                     )
+               )
+             ORDER BY a.date_fin ASC, a.ecole_id ASC"
+        );
+
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public static function getSchoolIdForSubscription(int $subscriptionId): ?int
+    {
+        if ($subscriptionId <= 0) {
+            return null;
+        }
+
+        $stmt = Database::getConnection()->prepare(
+            'SELECT ecole_id FROM abonnements_ecoles WHERE id = :id LIMIT 1'
+        );
+        $stmt->execute([':id' => $subscriptionId]);
+        $schoolId = $stmt->fetchColumn();
+
+        return $schoolId === false ? null : (int) $schoolId;
     }
 
     public static function getPendingSchools(int $limit = 5): array

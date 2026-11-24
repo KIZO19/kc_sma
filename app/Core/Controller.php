@@ -4,6 +4,20 @@ namespace App\Core;
 
 class Controller
 {
+    private const EXPIRY_NOTICE_ROLES = [
+        'ecole_admin',
+        'promoteur_école',
+        'promoteur_ecole',
+        'préfet_école',
+        'prefet_école',
+        'DE_école',
+        'DD_école',
+        'DP_école',
+        'DA_école',
+        'comptable_école',
+        'sec_école',
+    ];
+
     protected function view(string $view, array $data = []): void
     {
         $user = $data['user'] ?? null;
@@ -17,6 +31,23 @@ class Controller
             \App\Models\EvenementNotification::deliverDueForUser($user);
             $data['eventNotifications'] = \App\Models\EvenementNotification::getForUser((int) $user['id']);
             $data['eventNotificationsCount'] = \App\Models\EvenementNotification::countUnreadForUser((int) $user['id']);
+            if (($user['role'] ?? '') === 'super_admin') {
+                foreach (\App\Models\Ecole::getSubscriptionsExpiringWithin(14) as $subscription) {
+                    \App\Models\UserMessage::notifySubscriptionExpiry($subscription);
+                }
+            } elseif (
+                in_array($user['role'] ?? '', self::EXPIRY_NOTICE_ROLES, true)
+                && (int) ($user['ecole_id'] ?? 0) > 0
+            ) {
+                $schoolId = (int) $user['ecole_id'];
+                $data['planExpiryNotice'] = \App\Models\Ecole::getSubscriptionExpiryNotice($schoolId, 14);
+                if ($data['planExpiryNotice'] !== null) {
+                    $data['planExpiryNotice']['school_name'] = (string) (
+                        $layoutSchool['nom_etablissement'] ?? 'École'
+                    );
+                    \App\Models\UserMessage::notifySubscriptionExpiry($data['planExpiryNotice']);
+                }
+            }
             if (($user['role'] ?? '') === 'comptable_école') {
                 \App\Models\UserMessage::notifyAccountantsOfExpiredDerogations((int) ($user['ecole_id'] ?? 0));
             }
@@ -40,27 +71,6 @@ class Controller
                 $data['derogationDecisionMessagesCount'] = \App\Models\Derogation::countUnreadDecisionMessages($requesterId);
             }
         }
-        $expiryNoticeRoles = [
-            'ecole_admin',
-            'promoteur_école',
-            'préfet_école',
-            'DE_école',
-            'DD_école',
-            'DP_école',
-            'DA_école',
-            'sec_école',
-        ];
-        if (
-            $user !== null
-            && in_array($user['role'] ?? '', $expiryNoticeRoles, true)
-            && (int) ($user['ecole_id'] ?? 0) > 0
-        ) {
-            $data['planExpiryNotice'] = \App\Models\Ecole::getSubscriptionExpiryNotice(
-                (int) $user['ecole_id'],
-                14
-            );
-        }
-
         if (isset($data['title']) && is_string($data['title'])) {
             $data['title'] = $this->resolvePageTitle($data['title'], $layoutSchool);
         } elseif (!isset($data['title'])) {
@@ -145,6 +155,7 @@ class Controller
                 ['name' => 'Accès aux communications', 'path' => '/ecoles/notificationAccess', 'icon' => 'bi-chat-square-dots'],
                 ['name' => 'Tarifs des abonnements', 'path' => '/ecoles/plans', 'icon' => 'bi-tags'],
                 ['name' => 'Attribuer un abonnement', 'path' => '/ecoles/addSubscription', 'icon' => 'bi-credit-card'],
+                ['name' => 'Messages des écoles', 'path' => '/contact', 'icon' => 'bi-envelope'],
                 ['name' => 'Validation des comptes', 'path' => '/utilisateurs', 'icon' => 'bi-person-check'],
                 ['name' => 'Activités', 'path' => '/activities', 'icon' => 'bi-activity'],
             ];
@@ -156,6 +167,7 @@ class Controller
                 ['name' => 'Paramètres école', 'path' => '/ecoles/settings', 'icon' => 'bi-gear'],
                 ['name' => 'Accès utilisateurs', 'path' => '/utilisateurs', 'icon' => 'bi-person-check'],
                 ['name' => 'Mon abonnement', 'path' => '/ecoles/subscriptions', 'icon' => 'bi-card-checklist'],
+                ['name' => 'Contacter KC_SMA', 'path' => '/contact', 'icon' => 'bi-envelope'],
                 ['name' => 'Autorisations paiements', 'path' => '/paiements/gestionAutorisations', 'icon' => 'bi-shield-check'],
                 ['name' => 'Agents', 'path' => '/agents', 'icon' => 'bi-people-fill'],
                 ['name' => 'Paie des agents', 'path' => '/paies-agents', 'icon' => 'bi-cash-coin'],

@@ -72,6 +72,85 @@ class UserMessage
         }
     }
 
+    public static function notifyContactReply(
+        array $recipientIds,
+        int $replyId,
+        string $senderName,
+        string $subject,
+        string $body
+    ): void {
+        self::ensureTable();
+        $title = 'Nouvelle réponse dans un échange KC_SMA';
+        $messageBody = 'De : ' . $senderName . "\nObjet : " . $subject . "\n\n" . $body;
+        foreach (array_unique(array_map('intval', $recipientIds)) as $recipientId) {
+            self::create($recipientId, 'contact_kc_sma_reply', $replyId, $title, $messageBody);
+        }
+    }
+
+    public static function notifySubscriptionExpiry(array $subscription): void
+    {
+        $subscriptionId = (int) ($subscription['subscription_id'] ?? 0);
+        $schoolId = (int) ($subscription['school_id'] ?? 0);
+        if ($subscriptionId <= 0 || $schoolId <= 0) {
+            throw new \InvalidArgumentException('Les informations de l’abonnement à notifier sont invalides.');
+        }
+
+        self::ensureTable();
+        $schoolRoles = [
+            'ecole_admin',
+            'promoteur_école',
+            'promoteur_ecole',
+            'préfet_école',
+            'prefet_école',
+            'DE_école',
+            'DD_école',
+            'DP_école',
+            'DA_école',
+            'comptable_école',
+            'sec_école',
+        ];
+        $rolePlaceholders = [];
+        $parameters = [':ecole_id' => $schoolId];
+        foreach ($schoolRoles as $index => $role) {
+            $placeholder = ':school_role_' . $index;
+            $rolePlaceholders[] = $placeholder;
+            $parameters[$placeholder] = $role;
+        }
+
+        $recipientQuery = Database::getConnection()->prepare(
+            "SELECT id
+             FROM utilisateurs
+             WHERE statut = 'Actif'
+               AND (
+                   role = 'super_admin'
+                   OR (ecole_id = :ecole_id AND role IN (" . implode(', ', $rolePlaceholders) . '))
+               )'
+        );
+        $recipientQuery->execute($parameters);
+        $recipientIds = array_map('intval', $recipientQuery->fetchAll(PDO::FETCH_COLUMN));
+
+        $daysRemaining = max(0, (int) ($subscription['days_remaining'] ?? 0));
+        $expiryDate = \DateTimeImmutable::createFromFormat(
+            '!Y-m-d',
+            substr((string) ($subscription['date_fin'] ?? ''), 0, 10)
+        );
+        if (!$expiryDate) {
+            throw new \InvalidArgumentException('La date d’expiration de l’abonnement est invalide.');
+        }
+
+        $schoolName = trim((string) ($subscription['school_name'] ?? ''));
+        $planName = trim((string) ($subscription['plan_name'] ?? ''));
+        $title = 'Renouvellement d’abonnement à préparer';
+        $body = 'L’abonnement de ' . ($schoolName !== '' ? $schoolName : 'votre école')
+            . ' (« ' . ($planName !== '' ? $planName : 'Abonnement') . ' ») expire le '
+            . $expiryDate->format('d/m/Y') . ' (dans ' . $daysRemaining . ' jour(s)).'
+            . ' Veuillez préparer le renouvellement et le paiement.';
+
+        foreach ($recipientIds as $recipientId) {
+            self::create($recipientId, 'subscription_expiry_notice', $subscriptionId, $title, $body);
+        }
+    }
+
     public static function notifyAdministratorsOfSubscriptionRequest(
         int $requestId,
         int $schoolId,

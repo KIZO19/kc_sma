@@ -8,6 +8,8 @@ use App\Entities\RoleFactory;
 
 class User
 {
+    private static bool $superAdminContactDetailsEnsured = false;
+
     public static function authenticate(string $identifiant, string $motDePasse, string $portal = 'general'): ?array
     {
         self::cleanupExpiredPendingAccounts();
@@ -225,6 +227,103 @@ class User
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
         return $user ?: null;
+    }
+
+    public static function getPlatformContactDetails(): ?array
+    {
+        self::ensureSuperAdminContactDetails();
+        $db = Database::getConnection();
+        $adminId = (int) $db->query(
+            "SELECT id FROM utilisateurs
+             WHERE role = 'super_admin' AND statut = 'Actif'
+             ORDER BY id ASC
+             LIMIT 1"
+        )->fetchColumn();
+        if ($adminId <= 0) {
+            return null;
+        }
+
+        $seed = $db->prepare(
+            "UPDATE utilisateurs
+             SET telephone_contact = CASE
+                     WHEN telephone_contact IS NULL OR TRIM(telephone_contact) = '' THEN :telephone
+                     ELSE telephone_contact
+                 END,
+                 email_contact = CASE
+                     WHEN email_contact IS NULL OR TRIM(email_contact) = '' THEN :email
+                     ELSE email_contact
+                 END
+             WHERE id = :id AND role = 'super_admin' AND statut = 'Actif'
+               AND (
+                   telephone_contact IS NULL OR TRIM(telephone_contact) = ''
+                   OR email_contact IS NULL OR TRIM(email_contact) = ''
+               )"
+        );
+        $seed->execute([
+            ':telephone' => '+243977342942',
+            ':email' => 'johkizo19@gmail.com',
+            ':id' => $adminId,
+        ]);
+
+        $stmt = $db->prepare(
+            "SELECT telephone_contact, email_contact
+             FROM utilisateurs
+             WHERE id = :id AND role = 'super_admin' AND statut = 'Actif'
+             LIMIT 1"
+        );
+        $stmt->execute([':id' => $adminId]);
+        $contact = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return $contact ?: null;
+    }
+
+    public static function updatePlatformContactDetails(string $telephone, string $email): bool
+    {
+        self::ensureSuperAdminContactDetails();
+        $db = Database::getConnection();
+        $adminId = (int) $db->query(
+            "SELECT id FROM utilisateurs
+             WHERE role = 'super_admin' AND statut = 'Actif'
+             ORDER BY id ASC
+             LIMIT 1"
+        )->fetchColumn();
+        if ($adminId <= 0) {
+            return false;
+        }
+
+        $stmt = $db->prepare(
+            "UPDATE utilisateurs
+             SET telephone_contact = :telephone, email_contact = :email
+             WHERE id = :id AND role = 'super_admin' AND statut = 'Actif'"
+        );
+
+        return $stmt->execute([
+            ':telephone' => $telephone,
+            ':email' => $email,
+            ':id' => $adminId,
+        ]);
+    }
+
+    public static function ensureSuperAdminContactDetails(): void
+    {
+        if (self::$superAdminContactDetailsEnsured) {
+            return;
+        }
+
+        $db = Database::getConnection();
+        foreach ([
+            'telephone_contact' => 'VARCHAR(30) NULL AFTER identifiant',
+            'email_contact' => 'VARCHAR(255) NULL AFTER telephone_contact',
+        ] as $column => $definition) {
+            $columnExists = $db->query(
+                'SHOW COLUMNS FROM utilisateurs LIKE ' . $db->quote($column)
+            )->fetch();
+            if (!$columnExists) {
+                $db->exec('ALTER TABLE utilisateurs ADD COLUMN ' . $column . ' ' . $definition);
+            }
+        }
+
+        self::$superAdminContactDetailsEnsured = true;
     }
 
     public static function setTemporaryPassword(int $userId, string $password): bool

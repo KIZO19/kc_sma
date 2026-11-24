@@ -1,10 +1,14 @@
-# Lanceur Windows KC-SMA
+# Installation Windows de KC_SMA
 
-`dist/KC-SMA-Lanceur.exe` est un lanceur pour une installation KC-SMA deja hebergee sur un serveur. Il demande l'adresse HTTP/HTTPS au premier lancement, l'enregistre dans le profil Windows de l'utilisateur, puis ouvre l'application dans son navigateur habituel.
+`dist/KC_SMA Setup 1.0.0.exe` installe un raccourci qui ouvre l'application Chrome KC_SMA dans sa fenetre dediee, comme la commande `chrome_proxy.exe --profile-directory="Profile 2" --app-id=echadlfleoodggelnbjmjkcoaapopijl`. Il ne s'ouvre pas dans un onglet de navigateur normal. Le nom KC_SMA est utilise dans le programme, le Setup, les raccourcis et la liste des programmes Windows. L'icone KC fournie dans `packaging/windows/kc.ico` est integree a l'application, au programme d'installation et aux raccourcis du Bureau et du menu Demarrer.
 
-Le lanceur ne contient pas l'application PHP, PHP, MySQL ni les donnees. Le serveur doit etre installe et accessible depuis les postes clients. L'adresse saisie doit pointer vers la racine publique de l'application, par exemple `http://192.168.1.10/kc_sma/public/`. L'adresse peut etre modifiee en relancant le fichier avec l'argument `/configurer`.
+Google Chrome doit etre installe et le profil local `Profile 2` doit deja contenir l'application correspondant a l'identifiant `echadlfleoodggelnbjmjkcoaapopijl`. Le raccourci utilise le chemin standard `C:\Program Files\Google\Chrome\Application\chrome_proxy.exe`, avec recherche des autres emplacements habituels de Chrome. Si le profil manque, le programme demande d'ouvrir Chrome avec le bon profil et d'installer l'application.
 
-## Regenerer le fichier EXE
+L'application PHP et sa base de donnees doivent toujours etre hebergees sur le serveur. Le Setup installe uniquement le lanceur Windows et ne demande pas les identifiants du serveur.
+
+La desinstallation est disponible dans les parametres Windows ou dans le menu Demarrer.
+
+## Regenerer les fichiers EXE
 
 Depuis la racine du depot, sur Windows avec le compilateur .NET Framework :
 
@@ -12,4 +16,4 @@ Depuis la racine du depot, sur Windows avec le compilateur .NET Framework :
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1
 ```
 
-Le resultat est genere dans `dist/KC-SMA-Lanceur.exe`.
+Le programme d'installation est genere dans `dist/KC_SMA Setup 1.0.0.exe`. Il contient le petit lanceur Chrome et son icone. La compilation utilise le compilateur C# du .NET Framework.

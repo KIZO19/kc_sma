@@ -1,164 +1,92 @@
 using System;
 using System.Diagnostics;
-using System.Drawing;
 using System.IO;
+using System.Reflection;
 using System.Windows.Forms;
+
+[assembly: AssemblyTitle("KC_SMA")]
+[assembly: AssemblyDescription("Lance KC_SMA dans une fenetre d'application Google Chrome")]
+[assembly: AssemblyCompany("KC_SMA")]
+[assembly: AssemblyProduct("KC_SMA")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
 
 internal static class Program
 {
-    private static readonly string AppDirectory = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "KC-SMA");
-
-    private static readonly string AddressFile = Path.Combine(AppDirectory, "server-url.txt");
+    private const string ProfileDirectory = "Profile 2";
+    private const string AppId = "echadlfleoodggelnbjmjkcoaapopijl";
 
     [STAThread]
-    private static void Main(string[] args)
+    private static void Main()
     {
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
-
-        string savedAddress = "";
-        if (File.Exists(AddressFile))
+        string chromeProxyPath = FindChromeProxy();
+        if (chromeProxyPath == null)
         {
-            try
-            {
-                savedAddress = File.ReadAllText(AddressFile).Trim();
-            }
-            catch (Exception ex)
-            {
-                ShowError("Impossible de lire l'adresse du serveur : " + ex.Message);
-                Environment.ExitCode = 1;
-                return;
-            }
+            MessageBox.Show(
+                "Google Chrome est introuvable. Installez Chrome pour ouvrir KC_SMA.",
+                "KC_SMA",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return;
         }
 
-        string serverUrl = NormalizeServerUrl(savedAddress);
-        bool configure = Array.Exists(args, arg => string.Equals(arg, "/configurer", StringComparison.OrdinalIgnoreCase));
-        if (serverUrl == null || configure)
+        string userDataDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Google",
+            "Chrome",
+            "User Data");
+        string profilePath = Path.Combine(userDataDirectory, ProfileDirectory);
+        if (!Directory.Exists(profilePath))
         {
-            serverUrl = ShowAddressDialog(savedAddress);
-            if (string.IsNullOrEmpty(serverUrl))
-            {
-                return;
-            }
-
-            try
-            {
-                Directory.CreateDirectory(AppDirectory);
-                File.WriteAllText(AddressFile, serverUrl, new System.Text.UTF8Encoding(false));
-            }
-            catch (Exception ex)
-            {
-                ShowError("Impossible d'enregistrer l'adresse du serveur : " + ex.Message);
-                Environment.ExitCode = 1;
-                return;
-            }
+            MessageBox.Show(
+                "Le profil Google Chrome \"" + ProfileDirectory + "\" est introuvable pour cet utilisateur. " +
+                "Connectez-vous une premiere fois avec ce profil Chrome et installez l'application KC_SMA.",
+                "KC_SMA",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return;
         }
+
+        ProcessStartInfo startInfo = new ProcessStartInfo();
+        startInfo.FileName = chromeProxyPath;
+        startInfo.Arguments = "--profile-directory=\"" + ProfileDirectory + "\" --app-id=" + AppId;
+        startInfo.UseShellExecute = false;
 
         try
         {
-            Process.Start(serverUrl);
+            if (Process.Start(startInfo) == null)
+            {
+                throw new InvalidOperationException("Windows n'a pas demarre Google Chrome.");
+            }
         }
         catch (Exception ex)
         {
-            ShowError("Impossible d'ouvrir l'application : " + ex.Message);
-            Environment.ExitCode = 1;
+            MessageBox.Show(
+                "Impossible d'ouvrir l'application KC_SMA dans Chrome : " + ex.Message,
+                "KC_SMA",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
         }
     }
 
-    private static string NormalizeServerUrl(string value)
+    private static string FindChromeProxy()
     {
-        Uri uri;
-        if (string.IsNullOrWhiteSpace(value) || !Uri.TryCreate(value.Trim(), UriKind.Absolute, out uri))
+        string[] candidates =
         {
-            return null;
-        }
+            @"C:\Program Files\Google\Chrome\Application\chrome_proxy.exe",
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google", "Chrome", "Application", "chrome_proxy.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Google", "Chrome", "Application", "chrome_proxy.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Google", "Chrome", "Application", "chrome_proxy.exe")
+        };
 
-        if ((uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
-            string.IsNullOrEmpty(uri.Host) ||
-            !string.IsNullOrEmpty(uri.UserInfo) ||
-            !string.IsNullOrEmpty(uri.Query) ||
-            !string.IsNullOrEmpty(uri.Fragment))
+        foreach (string candidate in candidates)
         {
-            return null;
-        }
-
-        return uri.GetLeftPart(UriPartial.Authority) + uri.AbsolutePath.TrimEnd('/') + "/";
-    }
-
-    private static string ShowAddressDialog(string initialAddress)
-    {
-        using (Form form = new Form())
-        {
-            form.Text = "KC-SMA - Connexion au serveur";
-            form.StartPosition = FormStartPosition.CenterScreen;
-            form.FormBorderStyle = FormBorderStyle.FixedDialog;
-            form.MaximizeBox = false;
-            form.MinimizeBox = false;
-            form.ClientSize = new Size(600, 150);
-            form.Font = SystemFonts.MessageBoxFont;
-
-            Label label = new Label();
-            label.Text = "Adresse complete de votre application sur le serveur :";
-            label.AutoSize = true;
-            label.Location = new Point(18, 15);
-            form.Controls.Add(label);
-
-            Label example = new Label();
-            example.Text = "Exemple : http://192.168.1.10/kc_sma/public/";
-            example.AutoSize = true;
-            example.Location = new Point(18, 38);
-            form.Controls.Add(example);
-
-            TextBox addressBox = new TextBox();
-            addressBox.Location = new Point(18, 62);
-            addressBox.Size = new Size(564, 24);
-            addressBox.Text = initialAddress;
-            form.Controls.Add(addressBox);
-
-            string result = null;
-            Button openButton = new Button();
-            openButton.Text = "Ouvrir";
-            openButton.Location = new Point(382, 105);
-            openButton.Size = new Size(95, 28);
-            openButton.Click += (sender, eventArgs) =>
+            if (!string.IsNullOrEmpty(candidate) && File.Exists(candidate))
             {
-                string normalizedUrl = NormalizeServerUrl(addressBox.Text);
-                if (normalizedUrl == null)
-                {
-                    MessageBox.Show(
-                        form,
-                        "Saisissez une adresse HTTP ou HTTPS valide, sans identifiant ni parametre.",
-                        "Adresse invalide",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
-                    addressBox.Focus();
-                    return;
-                }
-
-                result = normalizedUrl;
-                form.DialogResult = DialogResult.OK;
-                form.Close();
-            };
-            form.Controls.Add(openButton);
-
-            Button cancelButton = new Button();
-            cancelButton.Text = "Annuler";
-            cancelButton.Location = new Point(487, 105);
-            cancelButton.Size = new Size(95, 28);
-            cancelButton.DialogResult = DialogResult.Cancel;
-            form.Controls.Add(cancelButton);
-
-            form.AcceptButton = openButton;
-            form.CancelButton = cancelButton;
-            form.Shown += (sender, eventArgs) => addressBox.Focus();
-            return form.ShowDialog() == DialogResult.OK ? result : null;
+                return candidate;
+            }
         }
-    }
 
-    private static void ShowError(string message)
-    {
-        MessageBox.Show(message, "KC-SMA", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        return null;
     }
 }

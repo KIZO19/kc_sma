@@ -626,7 +626,7 @@ if (!empty($schoolContext['logo_url'])) {
               expire dans <?= (int) $planExpiryNotice['days_remaining'] ?> jour(s)
             <?php endif; ?>
             (le <?= htmlspecialchars(formatDate($planExpiryNotice['date_fin'])) ?>).
-            Veuillez contacter <a href="<?= BASE_URL ?>/contact">KC_SMA</a> pour le renouveler.
+            Veuillez contacter <a href="<?= BASE_URL ?>/contact?demande=renouvellement">KC_SMA</a> pour le renouveler.
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Fermer"></button>
           </div>
         </div>

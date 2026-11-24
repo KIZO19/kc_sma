@@ -246,6 +246,7 @@ class Auth
                 '/ecoles/submitSubscriptionRequest',
                 '/contact',
                 '/contact/send',
+                '/contact/reply',
             ],
             true
         );

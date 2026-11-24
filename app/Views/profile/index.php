@@ -61,6 +61,19 @@
                         <div class="form-text">Votre matricule sert d’identifiant de connexion et ne peut pas être modifié.</div>
                       <?php endif; ?>
                     </div>
+                    <?php if (($role ?? '') === 'super_admin'): ?>
+                      <div class="mb-3">
+                        <label class="form-label" for="super-admin-phone">Téléphone de contact KC_SMA</label>
+                        <input class="form-control" id="super-admin-phone" name="telephone_contact" type="tel"
+                               maxlength="30" value="<?= htmlspecialchars((string) ($user['telephone_contact'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" required>
+                      </div>
+                      <div class="mb-3">
+                        <label class="form-label" for="super-admin-email">Courriel de contact KC_SMA</label>
+                        <input class="form-control" id="super-admin-email" name="email_contact" type="email"
+                               maxlength="255" value="<?= htmlspecialchars((string) ($user['email_contact'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" required>
+                        <div class="form-text">Ces coordonnées communes seront affichées aux écoles dont l’accès est suspendu.</div>
+                      </div>
+                    <?php endif; ?>
                     <div class="mb-3">
                       <label class="form-label">Rôle</label>
                       <input type="text" class="form-control" value="<?= htmlspecialchars($roleLabel) ?>" disabled>
