@@ -89,6 +89,7 @@ class EcolesController extends Controller
             'roleLabel' => User::getRoleLabel((string) ($user['role'] ?? 'ecole_admin')),
             'modules' => $this->getModulesForRole((string) ($user['role'] ?? 'ecole_admin')),
             'school' => $school,
+            'primaryAccounts' => User::getPrimaryAccountsForSchool($schoolId),
             'activeSchoolYear' => AnneeScolaire::getActiveBySchool($schoolId),
             'schoolCalendar' => [
                 'start' => $school['annee_scolaire_debut'] ?? '',
@@ -589,7 +590,11 @@ class EcolesController extends Controller
 
             if ($id > 0 && in_array($status, ['Actif', 'Suspendu', 'En_Attente'], true)) {
                 $school = Ecole::findById($id);
-                if ($school && Ecole::updateSystemStatus($id, $status) && ($school['statut_systeme'] ?? '') !== $status) {
+                $missingRoles = $status === 'Actif' ? Ecole::getMissingPrimaryAccountRoles($id) : [];
+                if ($missingRoles !== []) {
+                    $_SESSION['ecoles_errors'][] = 'Impossible d’activer l’école : il manque un compte actif pour '
+                        . implode(' et ', $missingRoles) . '.';
+                } elseif ($school && Ecole::updateSystemStatus($id, $status) && ($school['statut_systeme'] ?? '') !== $status) {
                     ActivityLog::record(
                         (int) (Auth::user()['id'] ?? 0),
                         'school_access_changed',
@@ -615,7 +620,11 @@ class EcolesController extends Controller
 
             if ($id > 0) {
                 $school = Ecole::findById($id);
-                if ($school && Ecole::updateSystemStatus($id, 'Actif') && ($school['statut_systeme'] ?? '') !== 'Actif') {
+                $missingRoles = Ecole::getMissingPrimaryAccountRoles($id);
+                if ($missingRoles !== []) {
+                    $_SESSION['ecoles_errors'][] = 'Impossible d’activer l’école : il manque un compte actif pour '
+                        . implode(' et ', $missingRoles) . '.';
+                } elseif ($school && Ecole::updateSystemStatus($id, 'Actif') && ($school['statut_systeme'] ?? '') !== 'Actif') {
                     ActivityLog::record(
                         (int) (Auth::user()['id'] ?? 0),
                         'school_access_changed',
@@ -647,6 +656,10 @@ class EcolesController extends Controller
             $promoterName = trim((string) ($_POST['promoter_nom'] ?? ''));
             $promoterIdentifier = trim((string) ($_POST['promoter_identifiant'] ?? ''));
             $promoterPassword = trim((string) ($_POST['promoter_mot_de_passe'] ?? ''));
+            $existingAdminId = (int) ($_POST['existing_admin_id'] ?? 0);
+            $newAdminName = trim((string) ($_POST['admin_nom'] ?? ''));
+            $newAdminIdent = trim((string) ($_POST['admin_identifiant'] ?? ''));
+            $newAdminPass = trim((string) ($_POST['admin_mot_de_passe'] ?? ''));
             $logoUrl = null;
 
             if ($nom === '') {
@@ -666,8 +679,24 @@ class EcolesController extends Controller
             } elseif (\App\Models\User::existsByIdentifiant($promoterIdentifier)) {
                 $errors[] = 'L’identifiant du promoteur est déjà utilisé.';
             }
-            if ($promoterPassword !== '' && strlen($promoterPassword) < 8) {
-                $errors[] = 'Le mot de passe du promoteur doit contenir au moins 8 caractères.';
+            if ($promoterPassword !== '' && (strlen($promoterPassword) < 8 || strlen($promoterPassword) > 72)) {
+                $errors[] = 'Le mot de passe du promoteur doit contenir entre 8 et 72 caractères.';
+            }
+            if ($existingAdminId <= 0) {
+                if ($newAdminName === '' || mb_strlen($newAdminName, 'UTF-8') > 150) {
+                    $errors[] = 'Le nom complet de l’administrateur est requis (150 caractères maximum).';
+                }
+                if ($newAdminIdent === '' || mb_strlen($newAdminIdent, 'UTF-8') > 100) {
+                    $errors[] = 'L’identifiant de l’administrateur est requis (100 caractères maximum).';
+                } elseif (\App\Models\User::existsByIdentifiant($newAdminIdent)) {
+                    $errors[] = 'L’identifiant de l’administrateur est déjà utilisé.';
+                }
+                if ($newAdminIdent !== '' && $newAdminIdent === $promoterIdentifier) {
+                    $errors[] = 'Le promoteur et l’administrateur doivent avoir des identifiants différents.';
+                }
+                if ($newAdminPass !== '' && (strlen($newAdminPass) < 8 || strlen($newAdminPass) > 72)) {
+                    $errors[] = 'Le mot de passe de l’administrateur doit contenir entre 8 et 72 caractères.';
+                }
             }
 
             if (!empty($_FILES['logo']['name'])) {
@@ -695,7 +724,7 @@ class EcolesController extends Controller
             }
 
             if (empty($errors)) {
-                $matricule = $this->generateSchoolMatricule();
+                $matricule = Ecole::generateUniqueMatricule();
                 $db = \App\Core\Database::getConnection();
                 try {
                     Ecole::ensureSubscriptionDetails();
@@ -750,10 +779,6 @@ class EcolesController extends Controller
                         'Compte promoteur créé pour l’école ' . $nom . '.'
                     );
 
-                    $existingAdminId = (int) ($_POST['existing_admin_id'] ?? 0);
-                    $newAdminName = trim($_POST['admin_nom'] ?? '');
-                    $newAdminIdent = trim($_POST['admin_identifiant'] ?? '');
-                    $newAdminPass = trim($_POST['admin_mot_de_passe'] ?? '');
                     $adminUserId = null;
                     $generatedAdminPassword = false;
 
@@ -762,6 +787,7 @@ class EcolesController extends Controller
                         if (
                             !$existingAdmin
                             || ($existingAdmin['role'] ?? '') !== 'ecole_admin'
+                            || ($existingAdmin['statut'] ?? '') !== 'Actif'
                             || !empty($existingAdmin['ecole_id'])
                             || !\App\Models\User::assignToSchool($existingAdminId, (int) $ecoleId)
                         ) {
@@ -776,9 +802,9 @@ class EcolesController extends Controller
                             (string) ($existingAdmin['nom_complet'] ?? 'Administrateur d’école'),
                             'Compte administrateur associé à l’école ' . $nom . '.'
                         );
-                    } elseif ($newAdminIdent !== '' && $newAdminName !== '') {
+                    } else {
                         if ($newAdminPass === '') {
-                            $newAdminPass = bin2hex(random_bytes(4));
+                            $newAdminPass = bin2hex(random_bytes(8));
                             $generatedAdminPassword = true;
                         }
                         $user = \App\Models\User::create([
@@ -803,7 +829,7 @@ class EcolesController extends Controller
                         );
                     }
 
-                    if ($adminUserId !== null && !Ecole::setAdmin((int) $ecoleId, $adminUserId)) {
+                    if ($adminUserId === null || !Ecole::setAdmin((int) $ecoleId, $adminUserId)) {
                         throw new \RuntimeException('Impossible d’associer l’administrateur à l’école.');
                     }
 
@@ -883,9 +909,9 @@ class EcolesController extends Controller
             $school = Ecole::findById($id);
             $matricule = trim($_POST['matricule'] ?? '');
             if ($matricule === '' && (!empty($school['matricule']) || $school === null)) {
-                $matricule = $school['matricule'] ?? $this->generateSchoolMatricule();
+                $matricule = $school['matricule'] ?? Ecole::generateUniqueMatricule();
             } elseif ($matricule === '') {
-                $matricule = $this->generateSchoolMatricule();
+                $matricule = Ecole::generateUniqueMatricule();
             }
 
             $data = [
@@ -899,6 +925,13 @@ class EcolesController extends Controller
             $errors = [];
 
             if ($data['nom_etablissement'] === '') $errors[] = 'Le nom de l\'établissement est requis.';
+            if (($data['statut_systeme'] ?? '') === 'Actif') {
+                $missingRoles = Ecole::getMissingPrimaryAccountRoles($id);
+                if ($missingRoles !== []) {
+                    $errors[] = 'Impossible d’activer l’école : il manque un compte actif pour '
+                        . implode(' et ', $missingRoles) . '.';
+                }
+            }
 
             // Handle optional logo upload
             if (!empty($_FILES['logo']['name'])) {
@@ -1140,25 +1173,6 @@ class EcolesController extends Controller
         $prefix = strtoupper(preg_replace('/[^A-Z0-9]/', '', mb_substr($name, 0, 6, 'UTF-8')));
         $prefix = $prefix === '' ? 'SCH' : $prefix;
         return sprintf('%s-%s-%s', $prefix, date('YmdHis'), substr(bin2hex(random_bytes(4)), 0, 6));
-    }
-
-    private function generateSchoolMatricule(): string
-    {
-        $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-        $length = strlen($chars);
-
-        for ($attempt = 0; $attempt < 20; $attempt++) {
-            $matricule = '';
-            for ($i = 0; $i < 5; $i++) {
-                $matricule .= $chars[random_int(0, $length - 1)];
-            }
-
-            if (!Ecole::findByMatricule($matricule)) {
-                return $matricule;
-            }
-        }
-
-        return 'SCH' . substr(bin2hex(random_bytes(2)), 0, 3);
     }
 
     private function uploadLogoFile(array $file): ?string

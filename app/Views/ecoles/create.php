@@ -75,29 +75,33 @@
                     </div>
                     <div class="mb-3">
                       <label class="form-label">Mot de passe du promoteur</label>
-                      <input type="password" name="promoter_mot_de_passe" class="form-control" minlength="8" placeholder="Laisser vide pour générer un mot de passe temporaire">
+                      <input type="password" name="promoter_mot_de_passe" class="form-control" minlength="8" maxlength="72" autocomplete="new-password" placeholder="Laisser vide pour générer un mot de passe temporaire">
                     </div>
                     <hr>
                     <h5>Admin de l'école</h5>
                     <div class="mb-3">
                       <label class="form-label">Attribuer un admin existant</label>
-                      <select name="existing_admin_id" class="form-select">
+                      <select id="existing-admin-select" name="existing_admin_id" class="form-select">
                         <option value="0">-- Aucun (créer un nouveau) --</option>
                         <?php foreach (($availableAdmins ?? []) as $adm): ?>
                           <option value="<?= (int) $adm['id'] ?>"><?= htmlspecialchars($adm['nom_complet']) ?> (<?= htmlspecialchars($adm['identifiant']) ?>)</option>
                         <?php endforeach; ?>
                       </select>
                     </div>
-                    <div class="mb-3">
-                      <label class="form-label">Ou créer un nouvel admin</label>
-                      <input type="text" name="admin_nom" class="form-control" placeholder="Nom complet de l'admin">
-                    </div>
-                    <div class="mb-3">
-                      <input type="text" name="admin_identifiant" class="form-control" placeholder="Identifiant (email ou téléphone)">
-                    </div>
-                    <div class="mb-3">
-                      <input type="text" name="admin_mot_de_passe" class="form-control" placeholder="Mot de passe (laisser vide pour générer)">
-                      <div class="form-text">Si vous ne spécifiez pas de mot de passe, un mot de passe temporaire sera généré.</div>
+                    <div id="new-admin-fields">
+                      <div class="mb-3">
+                        <label class="form-label" for="new-admin-name">Ou créer un nouvel admin</label>
+                        <input id="new-admin-name" type="text" name="admin_nom" class="form-control" maxlength="150" placeholder="Nom complet de l'admin" required>
+                      </div>
+                      <div class="mb-3">
+                        <label class="form-label" for="new-admin-identifier">Identifiant de l’administrateur</label>
+                        <input id="new-admin-identifier" type="text" name="admin_identifiant" class="form-control" maxlength="100" placeholder="Identifiant (email ou téléphone)" required>
+                      </div>
+                      <div class="mb-3">
+                        <label class="form-label" for="new-admin-password">Mot de passe (facultatif)</label>
+                        <input id="new-admin-password" type="password" name="admin_mot_de_passe" class="form-control" minlength="8" maxlength="72" autocomplete="new-password" placeholder="Laisser vide pour générer">
+                        <div class="form-text">Si vous ne spécifiez pas de mot de passe, un mot de passe temporaire sera généré.</div>
+                      </div>
                     </div>
                     <div class="mb-3">
                       <label class="form-label">Téléphone</label>
@@ -115,4 +119,19 @@
           </div>
         </div>
       </section>
+<script>
+  (() => {
+    const adminSelect = document.getElementById('existing-admin-select');
+    const newAdminFields = document.getElementById('new-admin-fields');
+    const updateAdminFields = () => {
+      const useExistingAdmin = adminSelect.value !== '0';
+      newAdminFields.querySelectorAll('input').forEach((input) => {
+        input.disabled = useExistingAdmin;
+      });
+    };
+
+    adminSelect.addEventListener('change', updateAdminFields);
+    updateAdminFields();
+  })();
+</script>
 <?php require __DIR__ . '/../partials/app_footer.php'; ?>

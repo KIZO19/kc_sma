@@ -21,6 +21,34 @@ class ManuelController extends Controller
         $role = (string) ($user['role'] ?? 'default');
         $schoolId = (int) ($user['ecole_id'] ?? 0);
         $school = $schoolId > 0 ? Ecole::findById($schoolId) : null;
+        $roleGuides = [];
+        $isComprehensiveManual = $role === 'super_admin';
+        if ($isComprehensiveManual) {
+            $documentedRoles = [
+                'super_admin',
+                'ecole_admin',
+                'promoteur_école',
+                'préfet_école',
+                'DE_école',
+                'DD_école',
+                'DP_école',
+                'DA_école',
+                'comptable_école',
+                'sec_école',
+                'agent_ecole',
+                'enseignant_école',
+                'eleve_ecole',
+                'parent_ecole',
+            ];
+            foreach ($documentedRoles as $documentedRole) {
+                $roleGuides[] = [
+                    'roleLabel' => User::getRoleLabel($documentedRole),
+                    'roleAccessSummary' => $this->getRoleAccessSummary($documentedRole),
+                    'modules' => $this->getModulesForRole($documentedRole),
+                ];
+            }
+        }
+
         $this->view('manuel/index', [
             'title' => 'Manuel guide - ' . User::getRoleLabel($role),
             'user' => $user,
@@ -33,6 +61,8 @@ class ManuelController extends Controller
             'generatedAt' => date('d/m/Y'),
             'documentReference' => 'KC-SMA/MAN-UTILISATEUR',
             'guides' => self::moduleGuides(),
+            'isComprehensiveManual' => $isComprehensiveManual,
+            'roleGuides' => $roleGuides,
         ]);
     }
 
@@ -105,12 +135,13 @@ class ManuelController extends Controller
             '/espace-eleve/evaluations' => ['purpose' => 'Consulter les évaluations prévues ou publiées.', 'steps' => 'Parcourez les évaluations associées à la classe et aux cours.'],
             '/espace-eleve/communiques' => ['purpose' => 'Lire les communiqués adressés à l’élève.', 'steps' => 'Ouvrez un communiqué pour lire son contenu et ses dates.'],
             '/messages' => ['purpose' => 'Consulter les messages et conversations auxquels vous avez accès.', 'steps' => 'Ouvrez une conversation pour répondre. Vérifiez le destinataire avant l’envoi.'],
-            '/horaires' => ['purpose' => 'Gérer ou consulter les horaires et affectations de cours.', 'steps' => 'Choisissez classe, cours et période, vérifiez les conflits puis enregistrez les affectations.'],
+            '/horaires' => ['purpose' => 'Gérer les pauses, horaires et affectations de cours de votre section.', 'steps' => 'Au primaire et en maternelle, affectez un titulaire unique à chaque classe; il sera utilisé pour tous les cours, avec un assistant enseignant facultatif. Configurez chaque matière séparément pour sa classe. Dans les autres sections, définissez la durée des heures, ajoutez les moments entre les cours puis planifiez les classes, cours et périodes.'],
             '/frais' => ['purpose' => 'Créer et gérer les frais et leurs paramètres.', 'steps' => 'Saisissez l’intitulé et le montant, contrôlez le ciblage de l’année, de la classe ou de l’option puis enregistrez.'],
             '/devises' => ['purpose' => 'Gérer les devises et conversions applicables.', 'steps' => 'Vérifiez le code et le taux avant d’enregistrer une devise ou une conversion.'],
             '/recouvrements' => ['purpose' => 'Suivre les soldes restant dus et les opérations de recouvrement.', 'steps' => 'Filtrez par classe ou élève, vérifiez les montants et consultez les actions disponibles.'],
             '/paies-agents' => ['purpose' => 'Gérer les salaires de base et les fiches mensuelles des agents.', 'steps' => ['Définissez pour chaque agent le salaire de base et sa devise.', 'Préparez la fiche du mois en ajoutant les primes et retenues applicables.', 'Soumettez le paiement à l’approbation. Le compte de même devise ne sera débité qu’après la validation d’un utilisateur ayant un rôle désigné.']],
             '/contact' => ['purpose' => 'Contacter le support de la plateforme.', 'steps' => 'Décrivez le problème, indiquez la page concernée sans transmettre de mot de passe, puis envoyez le message.'],
+            '/manuel' => ['purpose' => 'Consulter le guide général et les procédures liées aux espaces accessibles.', 'steps' => 'Parcourez les consignes générales et les étapes de vos modules. Le super administrateur peut imprimer le guide complet de tous les rôles en PDF.'],
         ];
     }
 }

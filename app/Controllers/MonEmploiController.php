@@ -23,6 +23,7 @@ class MonEmploiController extends Controller
         $className = null;
         $weeklyDayOff = null;
         $hourDurations = [];
+        $hourMoments = [];
         $classSectionId = null;
 
         if ($year && $role === 'enseignant_école') {
@@ -36,6 +37,7 @@ class MonEmploiController extends Controller
             foreach ($schedule as $slot) {
                 $sectionId = (int) $slot['section_id'];
                 $hourDurations[$sectionId] = SchoolTimetable::getHourDuration($schoolId, $sectionId);
+                $hourMoments[$sectionId] = SchoolTimetable::getScheduleMoments($schoolId, $sectionId);
             }
         } elseif ($year && in_array($role, ['eleve_ecole', 'eleve_école'], true)) {
             $class = SchoolTimetable::getStudentClass(
@@ -46,6 +48,7 @@ class MonEmploiController extends Controller
                 $className = (string) $class['nom_classe'];
                 $classSectionId = (int) $class['section_id'];
                 $hourDurations[$classSectionId] = SchoolTimetable::getHourDuration($schoolId, $classSectionId);
+                $hourMoments[$classSectionId] = SchoolTimetable::getScheduleMoments($schoolId, $classSectionId);
                 $schedule = SchoolTimetable::getScheduleForClass(
                     $schoolId,
                     (int) $class['annee_scolaire_id'],
@@ -65,6 +68,7 @@ class MonEmploiController extends Controller
             'className' => $className,
             'weeklyDayOff' => $weeklyDayOff,
             'hourDurations' => $hourDurations,
+            'hourMoments' => $hourMoments,
             'classSectionId' => $classSectionId,
             'isStudent' => in_array($role, ['eleve_ecole', 'eleve_école'], true),
             'days' => [1 => 'Lundi', 2 => 'Mardi', 3 => 'Mercredi', 4 => 'Jeudi', 5 => 'Vendredi', 6 => 'Samedi'],

@@ -211,12 +211,26 @@ class User
     {
         try {
             $db = Database::getConnection();
-            $stmt = $db->prepare("SELECT id, nom_complet, identifiant FROM utilisateurs WHERE role = 'ecole_admin' AND (ecole_id IS NULL OR ecole_id = 0)");
+            $stmt = $db->prepare("SELECT id, nom_complet, identifiant FROM utilisateurs WHERE role = 'ecole_admin' AND statut = 'Actif' AND (ecole_id IS NULL OR ecole_id = 0)");
             $stmt->execute();
             return $stmt->fetchAll(PDO::FETCH_ASSOC);
         } catch (\Throwable $e) {
             return [];
         }
+    }
+
+    public static function getPrimaryAccountsForSchool(int $ecoleId): array
+    {
+        $stmt = Database::getConnection()->prepare(
+            "SELECT id, nom_complet, identifiant, role, statut
+             FROM utilisateurs
+             WHERE ecole_id = :ecole_id
+               AND role IN ('promoteur_école', 'promoteur_ecole', 'ecole_admin')
+             ORDER BY CASE WHEN role = 'ecole_admin' THEN 1 ELSE 0 END, nom_complet"
+        );
+        $stmt->execute([':ecole_id' => $ecoleId]);
+
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
     public static function findById(int $id): ?array
@@ -984,7 +998,7 @@ class User
             'parent_ecole' => 'Parent',
             'agent_ecole' => 'Agent',
             'eleve_ecole' => 'Élève',
-            'ecole_admin' => 'École',
+            'ecole_admin' => 'Créer une école',
         ];
     }
 

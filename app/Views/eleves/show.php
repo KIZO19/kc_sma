@@ -96,14 +96,15 @@ $selectedYearLabel = $selectedEnrollment['annee'] ?? null;
               </div>
 
               <div class="card card-outline card-secondary">
-                <div class="card-header"><h3 class="card-title">Situation comptable — <?= htmlspecialchars($selectedYearLabel ?? 'année non sélectionnée') ?></h3></div>
+                <div class="card-header"><h3 class="card-title">Compte élève — <?= htmlspecialchars($selectedYearLabel ?? 'année non sélectionnée') ?></h3></div>
                 <div class="card-body">
                   <?php if ($selectedYearId > 0): ?>
                     <?php $currencies = array_unique(array_merge(array_keys($totalPaidByCurrency), array_keys($totalDebtByCurrency), ['USD'])); sort($currencies); ?>
+                    <p class="text-muted small">Totaux de l’année consultée, présentés par devise.</p>
                     <div class="table-responsive">
                       <table class="table table-sm table-bordered mb-3">
                         <thead>
-                          <tr><th>Devise</th><th>Total payé</th><th>Dette restante</th></tr>
+                          <tr><th>Devise</th><th>Total payé</th><th>Dettes restantes</th></tr>
                         </thead>
                         <tbody>
                           <?php foreach ($currencies as $currency): ?>

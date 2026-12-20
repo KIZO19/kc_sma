@@ -13,7 +13,7 @@ foreach (($classes ?? []) as $class) {
 <section class="content-header">
   <div class="container-fluid">
     <h1>Gestion des horaires</h1>
-    <p class="text-muted mb-0"><?= htmlspecialchars((string) ($sectionName ?? 'Section'), ENT_QUOTES, 'UTF-8') ?> · Chaque heure dure <?= (int) ($hourDuration ?? 50) ?> minutes.</p>
+    <p class="text-muted mb-0"><?= htmlspecialchars((string) ($sectionName ?? 'Section'), ENT_QUOTES, 'UTF-8') ?> · Chaque heure dure <?= (int) ($hourDuration ?? 50) ?> minutes. Les enseignants sont affectés à une seule section par année scolaire.</p>
   </div>
 </section>
 <section class="content">
@@ -32,6 +32,78 @@ foreach (($classes ?? []) as $class) {
           </div>
           <div class="col-auto"><button class="btn btn-info" type="submit">Enregistrer la durée</button></div>
         </form>
+        <?php if (!empty($canManageFullTimeThreshold)): ?>
+          <form method="post" action="<?= BASE_URL ?>/horaires/save-full-time-threshold" class="row g-3 align-items-end mt-2">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string) $csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+            <div class="col-12 col-md-5">
+              <label class="form-label" for="fullTimeThreshold">Seuil de temps plein (heures par semaine)</label>
+              <input class="form-control" id="fullTimeThreshold" name="seuil_temps_plein" type="number" min="1" max="34" value="<?= (int) ($fullTimeThreshold ?? 22) ?>" required>
+              <div class="form-text">Au-delà de ce seuil, l’enseignant est à temps plein et doit avoir une journée hebdomadaire libre. La valeur par défaut est 22 heures.</div>
+            </div>
+            <div class="col-auto"><button class="btn btn-outline-info" type="submit">Enregistrer le seuil</button></div>
+          </form>
+        <?php endif; ?>
+      </div>
+    </div>
+    <div class="card card-outline card-warning">
+      <div class="card-header"><h2 class="card-title">Moments et pauses de la journée</h2></div>
+      <div class="card-body">
+        <p class="text-muted">Chaque moment revient tous les jours après l’heure de cours choisie. Sa durée (1 à 180 minutes) décale automatiquement les cours suivants. Vous pouvez définir jusqu’à 12 moments.</p>
+        <form method="post" action="<?= BASE_URL ?>/horaires/save-moments">
+          <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string) $csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+          <div id="scheduleMoments" data-next-index="<?= count($moments ?? []) ?>">
+            <?php foreach (($moments ?? []) as $momentIndex => $moment): ?>
+              <div class="row g-2 align-items-end mb-3 schedule-moment-row">
+                <div class="col-12 col-md-4">
+                  <label class="form-label">Nom du moment</label>
+                  <input class="form-control" name="moments[<?= (int) $momentIndex ?>][nom]" maxlength="60" value="<?= htmlspecialchars((string) $moment['nom'], ENT_QUOTES, 'UTF-8') ?>" required>
+                </div>
+                <div class="col-6 col-md-3">
+                  <label class="form-label">Intervient après</label>
+                  <select class="form-select" name="moments[<?= (int) $momentIndex ?>][apres_heure]" required>
+                    <?php for ($period = 1; $period <= (int) ($dailyHours ?? 7); $period++): ?>
+                      <option value="<?= $period ?>" <?= (int) $moment['apres_heure'] === $period ? 'selected' : '' ?>>L’heure de cours <?= $period ?></option>
+                    <?php endfor; ?>
+                  </select>
+                </div>
+                <div class="col-4 col-md-2">
+                  <label class="form-label">Durée (minutes)</label>
+                  <input class="form-control" name="moments[<?= (int) $momentIndex ?>][duree_minutes]" type="number" min="1" max="180" value="<?= (int) $moment['duree_minutes'] ?>" required>
+                </div>
+                <div class="col-2 col-md-2">
+                  <button class="btn btn-outline-danger w-100 js-remove-schedule-moment" type="button">Retirer</button>
+                </div>
+              </div>
+            <?php endforeach; ?>
+          </div>
+          <template id="scheduleMomentTemplate">
+            <div class="row g-2 align-items-end mb-3 schedule-moment-row">
+              <div class="col-12 col-md-4">
+                <label class="form-label">Nom du moment</label>
+                <input class="form-control" data-field="nom" maxlength="60" required>
+              </div>
+              <div class="col-6 col-md-3">
+                <label class="form-label">Intervient après</label>
+                <select class="form-select" data-field="apres_heure" required>
+                  <?php for ($period = 1; $period <= (int) ($dailyHours ?? 7); $period++): ?>
+                    <option value="<?= $period ?>">L’heure de cours <?= $period ?></option>
+                  <?php endfor; ?>
+                </select>
+              </div>
+              <div class="col-4 col-md-2">
+                <label class="form-label">Durée (minutes)</label>
+                <input class="form-control" data-field="duree_minutes" type="number" min="1" max="180" value="15" required>
+              </div>
+              <div class="col-2 col-md-2">
+                <button class="btn btn-outline-danger w-100 js-remove-schedule-moment" type="button">Retirer</button>
+              </div>
+            </div>
+          </template>
+          <div class="d-flex flex-wrap gap-2">
+            <button class="btn btn-outline-warning" id="addScheduleMoment" type="button">Ajouter un moment</button>
+            <button class="btn btn-warning" type="submit">Enregistrer les moments</button>
+          </div>
+        </form>
       </div>
     </div>
     <?php if (empty($year)): ?>
@@ -39,8 +111,56 @@ foreach (($classes ?? []) as $class) {
     <?php else: ?>
       <div class="alert alert-info">
         Année scolaire active : <strong><?= htmlspecialchars((string) $year['annee'], ENT_QUOTES, 'UTF-8') ?></strong>.
-        Première heure à 7 h 30. La récréation dure 15 minutes après l’heure qui atteint ou dépasse 10 h, sans interrompre un cours.
+        Première heure à 7 h 30. Les pauses configurées sont insérées entre les heures de cours.
       </div>
+
+      <?php if (!empty($isPrimaryOrMaternalSection)): ?>
+        <div class="card card-outline card-success">
+          <div class="card-header"><h2 class="card-title">Titulaire et assistant par classe</h2></div>
+          <div class="card-body">
+            <p class="text-muted">Chaque classe a un enseignant titulaire unique, responsable de tous ses cours. Un enseignant titulaire ne peut pas être affecté à une autre classe. L’assistant est facultatif.</p>
+            <?php foreach (($classTitularAssignments ?? []) as $classAssignment): ?>
+              <?php
+              $classAssignmentId = (int) $classAssignment['classe_id'];
+              $availableClassTeachers = $classTeacherCandidates[$classAssignmentId] ?? [];
+              ?>
+              <form method="post" action="<?= BASE_URL ?>/horaires/save-class-titular" class="row g-2 align-items-end border-bottom pb-3 mb-3">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string) $csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" name="classe_id" value="<?= $classAssignmentId ?>">
+                <div class="col-12 col-md-3">
+                  <strong><?= htmlspecialchars((string) $classAssignment['nom_classe'], ENT_QUOTES, 'UTF-8') ?></strong>
+                </div>
+                <div class="col-12 col-md-4">
+                  <label class="form-label">Enseignant titulaire</label>
+                  <select class="form-select" name="enseignant_id" required>
+                    <option value="">Choisir un titulaire</option>
+                    <?php foreach ($availableClassTeachers as $teacher): ?>
+                      <option value="<?= (int) $teacher['id'] ?>" <?= (int) ($classAssignment['enseignant_id'] ?? 0) === (int) $teacher['id'] ? 'selected' : '' ?>>
+                        <?= htmlspecialchars(\App\Core\PersonName::format($teacher), ENT_QUOTES, 'UTF-8') ?>
+                      </option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+                <div class="col-12 col-md-3">
+                  <label class="form-label">Assistant (facultatif)</label>
+                  <select class="form-select" name="assistant_id">
+                    <option value="">Aucun assistant</option>
+                    <?php foreach (($teachers ?? []) as $teacher): ?>
+                      <?php if ((int) $teacher['id'] === (int) ($classAssignment['enseignant_id'] ?? 0)) { continue; } ?>
+                      <option value="<?= (int) $teacher['id'] ?>" <?= (int) ($classAssignment['assistant_id'] ?? 0) === (int) $teacher['id'] ? 'selected' : '' ?>>
+                        <?= htmlspecialchars(\App\Core\PersonName::format($teacher), ENT_QUOTES, 'UTF-8') ?>
+                      </option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+                <div class="col-12 col-md-2">
+                  <button class="btn btn-outline-success w-100" type="submit">Enregistrer</button>
+                </div>
+              </form>
+            <?php endforeach; ?>
+          </div>
+        </div>
+      <?php endif; ?>
 
       <div class="card card-outline card-primary">
         <div class="card-header"><h2 class="card-title"><?= !empty($editingCoursePlan) ? 'Modifier le cours et son programme' : 'Créer un cours et définir son volume' ?></h2></div>
@@ -69,15 +189,15 @@ foreach (($classes ?? []) as $class) {
             </div>
             <div class="col-12">
               <label class="form-label" for="courseClasses">Classes concernées</label>
-              <select class="form-select" id="courseClasses" name="classe_ids[]" size="<?= ($editingCoursePlan['nature_cours'] ?? 'commun') === 'option' ? 1 : 5 ?>" <?= ($editingCoursePlan['nature_cours'] ?? 'commun') === 'option' ? '' : 'multiple' ?> required>
-                <?php foreach (($classes ?? []) as $class): ?>
+              <select class="form-select" id="courseClasses" name="classe_ids[]" data-class-specific="<?= !empty($isPrimaryOrMaternalSection) ? '1' : '0' ?>" size="<?= !empty($isPrimaryOrMaternalSection) || ($editingCoursePlan['nature_cours'] ?? 'commun') === 'option' ? 1 : 5 ?>" <?= !empty($isPrimaryOrMaternalSection) || ($editingCoursePlan['nature_cours'] ?? 'commun') === 'option' ? '' : 'multiple' ?> required>
+                <?php foreach (($coursePlanClasses ?? []) as $class): ?>
                   <?php $isCourseClass = false; foreach (($editingCoursePlan['classes'] ?? []) as $courseClass) { if ((int) $courseClass['id'] === (int) $class['id']) { $isCourseClass = true; break; } } ?>
                   <option value="<?= (int) $class['id'] ?>" <?= $isCourseClass ? 'selected' : '' ?>>
                     <?= htmlspecialchars((string) $class['nom_classe'], ENT_QUOTES, 'UTF-8') ?><?= !empty($class['nom_option']) ? ' · ' . htmlspecialchars((string) $class['nom_option'], ENT_QUOTES, 'UTF-8') : '' ?>
                   </option>
                 <?php endforeach; ?>
               </select>
-              <div class="form-text">Un cours de tronc commun peut être rattaché à plusieurs classes. Un cours d’option doit être rattaché à une seule classe ayant une option.</div>
+              <div class="form-text"><?= !empty($isPrimaryOrMaternalSection) ? 'Au primaire et en maternelle, configurez le cours séparément pour chaque classe; le titulaire de la classe enseignera tous ses cours.' : 'Un cours de tronc commun peut être rattaché à plusieurs classes. Un cours d’option doit être rattaché à une seule classe ayant une option.' ?></div>
             </div>
             <div class="col-12">
               <button class="btn btn-primary" type="submit"><?= !empty($editingCoursePlan) ? 'Enregistrer les modifications' : 'Créer le cours' ?></button>
@@ -126,19 +246,23 @@ foreach (($classes ?? []) as $class) {
                         <?php endif; ?>
                       </td>
                       <td>
-                        <form method="post" action="<?= BASE_URL ?>/horaires/assign-course-teacher" class="d-flex gap-2 mb-2">
-                          <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string) $csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-                          <input type="hidden" name="programme_id" value="<?= (int) $plan['id'] ?>">
-                          <select class="form-select form-select-sm" name="agent_id" aria-label="Enseignant pour <?= htmlspecialchars((string) $plan['nom_cours'], ENT_QUOTES, 'UTF-8') ?>" required>
-                            <option value="">Choisir un enseignant</option>
-                            <?php foreach (($teachers ?? []) as $teacher): ?>
-                              <option value="<?= (int) $teacher['id'] ?>" <?= (int) ($plan['agent_id'] ?? 0) === (int) $teacher['id'] ? 'selected' : '' ?>>
-                                <?= htmlspecialchars(\App\Core\PersonName::format($teacher), ENT_QUOTES, 'UTF-8') ?>
-                              </option>
-                            <?php endforeach; ?>
-                          </select>
-                          <button class="btn btn-sm btn-outline-primary text-nowrap" type="submit"><?= empty($plan['agent_id']) ? 'Attribuer' : 'Changer' ?></button>
-                        </form>
+                        <?php if (empty($isPrimaryOrMaternalSection)): ?>
+                          <form method="post" action="<?= BASE_URL ?>/horaires/assign-course-teacher" class="d-flex gap-2 mb-2">
+                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string) $csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                            <input type="hidden" name="programme_id" value="<?= (int) $plan['id'] ?>">
+                            <select class="form-select form-select-sm" name="agent_id" aria-label="Enseignant pour <?= htmlspecialchars((string) $plan['nom_cours'], ENT_QUOTES, 'UTF-8') ?>" required>
+                              <option value="">Choisir un enseignant</option>
+                              <?php foreach (($courseTeachers ?? []) as $teacher): ?>
+                                <option value="<?= (int) $teacher['id'] ?>" <?= (int) ($plan['agent_id'] ?? 0) === (int) $teacher['id'] ? 'selected' : '' ?>>
+                                  <?= htmlspecialchars(trim((string) ($teacher['nom_complet'] ?? '')) ?: \App\Core\PersonName::format($teacher), ENT_QUOTES, 'UTF-8') ?>
+                                </option>
+                              <?php endforeach; ?>
+                            </select>
+                            <button class="btn btn-sm btn-outline-primary text-nowrap" type="submit"><?= empty($plan['agent_id']) ? 'Attribuer' : 'Changer' ?></button>
+                          </form>
+                        <?php else: ?>
+                          <span class="text-muted">Géré par le titulaire de la classe</span>
+                        <?php endif; ?>
                         <a class="btn btn-sm btn-outline-secondary" href="<?= BASE_URL ?>/horaires?edit_plan=<?= (int) $plan['id'] ?>">Modifier</a>
                         <form method="post" action="<?= BASE_URL ?>/horaires/delete-course-plan" class="d-inline" onsubmit="return confirm('Supprimer ce cours de cette section ? Les heures planifiées seront retirées. La suppression sera refusée si des évaluations ont déjà été saisies.');">
                           <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string) $csrfToken, ENT_QUOTES, 'UTF-8') ?>">
@@ -199,11 +323,11 @@ foreach (($classes ?? []) as $class) {
                 <tbody>
                   <?php foreach ($dayNames as $dayId => $day): ?>
                     <?php foreach (($dailySchedule['timeline'] ?? []) as $timelineItem): ?>
-                      <?php if ($timelineItem['type'] === 'recess'): ?>
+                      <?php if ($timelineItem['type'] === 'moment'): ?>
                         <tr class="table-warning">
                           <th><?= htmlspecialchars($day, ENT_QUOTES, 'UTF-8') ?></th>
                           <th><?= $formatTime((int) $timelineItem['start']) ?>–<?= $formatTime((int) $timelineItem['end']) ?></th>
-                          <td colspan="<?= max(1, count($classes)) ?>">Récréation</td>
+                          <td colspan="<?= max(1, count($classes)) ?>"><?= htmlspecialchars((string) $timelineItem['nom'], ENT_QUOTES, 'UTF-8') ?></td>
                         </tr>
                         <?php continue; ?>
                       <?php endif; ?>
@@ -251,8 +375,8 @@ foreach (($classes ?? []) as $class) {
                 </thead>
                 <tbody>
                   <?php foreach (($dailySchedule['timeline'] ?? []) as $timelineItem): ?>
-                    <?php if ($timelineItem['type'] === 'recess'): ?>
-                      <tr class="table-warning"><th colspan="7">Récréation · <?= $formatTime((int) $timelineItem['start']) ?>–<?= $formatTime((int) $timelineItem['end']) ?></th></tr>
+                    <?php if ($timelineItem['type'] === 'moment'): ?>
+                      <tr class="table-warning"><th colspan="7"><?= htmlspecialchars((string) $timelineItem['nom'], ENT_QUOTES, 'UTF-8') ?> · <?= $formatTime((int) $timelineItem['start']) ?>–<?= $formatTime((int) $timelineItem['end']) ?></th></tr>
                       <?php continue; ?>
                     <?php endif; ?>
                     <?php $period = (int) $timelineItem['hour']; ?>
@@ -307,42 +431,68 @@ foreach (($classes ?? []) as $class) {
       </div>
 
       <div class="card card-outline card-info">
-        <div class="card-header"><h2 class="card-title">Charge des enseignants et journée hebdomadaire</h2></div>
-        <div class="card-body p-0">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <h2 class="card-title"><?= $isPrimarySection ? 'Charge des enseignants' : 'Charge des enseignants et journée hebdomadaire' ?></h2>
+          <div class="d-flex align-items-center gap-2">
+            <span class="small text-muted" data-workload-status role="status" aria-live="polite">Actualisation des données…</span>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-refresh-workloads>
+              <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Actualiser
+            </button>
+          </div>
+        </div>
+        <div
+          class="card-body p-0"
+          data-teacher-workloads
+          data-workloads-endpoint="<?= htmlspecialchars(BASE_URL . '/horaires/teacher-workloads', ENT_QUOTES, 'UTF-8') ?>"
+          data-day-off-action="<?= htmlspecialchars(BASE_URL . '/horaires/save-day-off', ENT_QUOTES, 'UTF-8') ?>"
+        >
           <?php if (empty($teacherWorkloads)): ?>
             <div class="p-4 text-muted">Aucune affectation d’enseignant dans cette section.</div>
           <?php else: ?>
             <div class="table-responsive">
               <table class="table table-hover align-middle mb-0">
-                <thead class="table-light"><tr><th>Indice</th><th>Enseignant</th><th>Charge hebdomadaire</th><th>Journée libre</th></tr></thead>
+                <thead class="table-light">
+                  <tr>
+                    <th>Indice</th>
+                    <th>Enseignant</th>
+                    <th>Charge hebdomadaire</th>
+                    <?php if (!$isPrimarySection): ?><th>Journée libre</th><?php endif; ?>
+                  </tr>
+                </thead>
                 <tbody>
                   <?php foreach ($teacherWorkloads as $workload): ?>
-                    <?php $hasWeeklyDayOff = (int) $workload['volume_total'] > 22; ?>
+                    <?php
+                    $weeklyWorkload = (int) $workload['volume_total'];
+                    $isFullTime = $weeklyWorkload > (int) ($fullTimeThreshold ?? 22);
+                    $hasWeeklyDayOff = $isFullTime;
+                    ?>
                     <tr>
                       <td><span class="badge text-bg-primary"><?= (int) $workload['indice'] ?></span></td>
                       <td><?= htmlspecialchars(\App\Core\PersonName::format($workload), ENT_QUOTES, 'UTF-8') ?></td>
-                      <td class="<?= $hasWeeklyDayOff ? 'fw-semibold text-success' : '' ?>">
-                        <?= (int) $workload['volume_total'] ?> heures<?= $hasWeeklyDayOff ? ' · temps plein' : '' ?>
+                      <td class="<?= $isFullTime ? 'fw-semibold text-success' : 'text-muted' ?>">
+                        <?= $weeklyWorkload ?> heures · <?= $isFullTime ? 'temps plein' : 'temps partiel' ?>
                       </td>
-                      <td>
-                        <?php if (!$hasWeeklyDayOff): ?>
-                          <span class="text-muted">Non requise</span>
-                        <?php else: ?>
-                          <form method="post" action="<?= BASE_URL ?>/horaires/save-day-off" class="d-flex gap-2">
-                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string) $csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-                            <input type="hidden" name="agent_id" value="<?= (int) $workload['agent_id'] ?>">
-                            <select class="form-select form-select-sm" name="jour_id" aria-label="Journée hebdomadaire de l’enseignant" required>
-                              <option value="">Choisir le jour libre</option>
-                              <?php foreach ($dayNames as $dayId => $day): ?>
-                                <option value="<?= (int) $dayId ?>" <?= (int) ($workload['jour_libre'] ?? 0) === (int) $dayId ? 'selected' : '' ?>>
-                                  <?= htmlspecialchars($day, ENT_QUOTES, 'UTF-8') ?>
-                                </option>
-                              <?php endforeach; ?>
-                            </select>
-                            <button class="btn btn-sm btn-outline-primary text-nowrap" type="submit">Enregistrer</button>
-                          </form>
-                        <?php endif; ?>
-                      </td>
+                      <?php if (!$isPrimarySection): ?>
+                        <td>
+                          <?php if (!$hasWeeklyDayOff): ?>
+                            <span class="text-muted">Non requise</span>
+                          <?php else: ?>
+                            <form method="post" action="<?= BASE_URL ?>/horaires/save-day-off" class="d-flex gap-2">
+                              <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string) $csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                              <input type="hidden" name="agent_id" value="<?= (int) $workload['agent_id'] ?>">
+                              <select class="form-select form-select-sm" name="jour_id" data-saved-value="<?= (int) ($workload['jour_libre'] ?? 0) > 0 ? (int) $workload['jour_libre'] : '' ?>" aria-label="Journée hebdomadaire de l’enseignant" required>
+                                <option value="">Choisir le jour libre</option>
+                                <?php foreach (($days ?? []) as $dayId => $day): ?>
+                                  <option value="<?= (int) $dayId ?>" <?= (int) ($workload['jour_libre'] ?? 0) === (int) $dayId ? 'selected' : '' ?>>
+                                    <?= htmlspecialchars($day, ENT_QUOTES, 'UTF-8') ?>
+                                  </option>
+                                <?php endforeach; ?>
+                              </select>
+                              <button class="btn btn-sm btn-outline-primary text-nowrap" type="submit">Enregistrer</button>
+                            </form>
+                          <?php endif; ?>
+                        </td>
+                      <?php endif; ?>
                     </tr>
                   <?php endforeach; ?>
                 </tbody>
@@ -400,17 +550,49 @@ foreach (($classes ?? []) as $class) {
 
     const syncClassSelection = () => {
       const isOptionCourse = nature.value === 'option';
+      const isClassSpecific = classes.dataset.classSpecific === '1';
       if (isOptionCourse && classes.selectedOptions.length > 1) {
         Array.from(classes.options).forEach((option) => {
           if (option !== classes.selectedOptions[0]) option.selected = false;
         });
       }
-      classes.multiple = !isOptionCourse;
-      classes.size = isOptionCourse ? 1 : 5;
+      classes.multiple = !isClassSpecific && !isOptionCourse;
+      classes.size = isClassSpecific || isOptionCourse ? 1 : 5;
     };
 
     nature.addEventListener('change', syncClassSelection);
     syncClassSelection();
+  })();
+
+  (() => {
+    const container = document.getElementById('scheduleMoments');
+    const template = document.getElementById('scheduleMomentTemplate');
+    const addButton = document.getElementById('addScheduleMoment');
+    if (!container || !template || !addButton) return;
+
+    let nextIndex = Number(container.dataset.nextIndex || 0);
+    const updateAddButton = () => {
+      addButton.disabled = container.children.length >= 12;
+    };
+    addButton.addEventListener('click', () => {
+      if (container.children.length >= 12) return;
+      const row = template.content.firstElementChild.cloneNode(true);
+      row.querySelectorAll('[data-field]').forEach((input) => {
+        input.name = `moments[${nextIndex}][${input.dataset.field}]`;
+      });
+      nextIndex += 1;
+      container.append(row);
+      updateAddButton();
+    });
+
+    container.addEventListener('click', (event) => {
+      const button = event.target.closest('.js-remove-schedule-moment');
+      if (button) {
+        button.closest('.schedule-moment-row').remove();
+        updateAddButton();
+      }
+    });
+    updateAddButton();
   })();
 
   (() => {
@@ -519,6 +701,167 @@ foreach (($classes ?? []) as $class) {
         button.textContent = originalButtonText;
       }
     });
+  })();
+</script>
+<script>
+  (() => {
+    const panel = document.querySelector('[data-teacher-workloads]');
+    if (!panel) return;
+
+    const refreshButton = document.querySelector('[data-refresh-workloads]');
+    const status = document.querySelector('[data-workload-status]');
+
+    function appendHiddenInput(form, name, value) {
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = name;
+      input.value = String(value);
+      form.append(input);
+    }
+
+    function renderWorkloads(data) {
+      if (!data.workloads.length) {
+        const emptyState = document.createElement('div');
+        emptyState.className = 'p-4 text-muted';
+        emptyState.textContent = data.emptyMessage;
+        panel.replaceChildren(emptyState);
+        return;
+      }
+
+      const wrapper = document.createElement('div');
+      wrapper.className = 'table-responsive';
+      const table = document.createElement('table');
+      table.className = 'table table-hover align-middle mb-0';
+      const tableHead = document.createElement('thead');
+      tableHead.className = 'table-light';
+      const headerRow = document.createElement('tr');
+      ['Indice', 'Enseignant', 'Charge hebdomadaire'].forEach((label) => {
+        const th = document.createElement('th');
+        th.textContent = label;
+        headerRow.append(th);
+      });
+      if (!data.isPrimarySection) {
+        const th = document.createElement('th');
+        th.textContent = 'Journée libre';
+        headerRow.append(th);
+      }
+      tableHead.append(headerRow);
+      table.append(tableHead);
+
+      const tableBody = document.createElement('tbody');
+      data.workloads.forEach((workload) => {
+        const row = document.createElement('tr');
+
+        const indexCell = document.createElement('td');
+        const indexBadge = document.createElement('span');
+        indexBadge.className = 'badge text-bg-primary';
+        indexBadge.textContent = String(workload.index);
+        indexCell.append(indexBadge);
+        row.append(indexCell);
+
+        const nameCell = document.createElement('td');
+        nameCell.textContent = workload.name;
+        row.append(nameCell);
+
+        const workloadCell = document.createElement('td');
+        workloadCell.className = workload.volume > data.fullTimeThreshold
+          ? 'fw-semibold text-success'
+          : 'text-muted';
+        workloadCell.textContent = `${workload.volume} heures · ${workload.volume > data.fullTimeThreshold ? 'temps plein' : 'temps partiel'}`;
+        row.append(workloadCell);
+
+        if (!data.isPrimarySection) {
+          const dayOffCell = document.createElement('td');
+          if (workload.volume <= data.fullTimeThreshold) {
+            dayOffCell.className = 'text-muted';
+            dayOffCell.textContent = 'Non requise';
+          } else {
+            const form = document.createElement('form');
+            form.method = 'post';
+            form.action = panel.dataset.dayOffAction;
+            form.className = 'd-flex gap-2';
+            appendHiddenInput(form, 'csrf_token', data.csrfToken);
+            appendHiddenInput(form, 'agent_id', workload.agentId);
+
+            const select = document.createElement('select');
+            select.className = 'form-select form-select-sm';
+            select.name = 'jour_id';
+            select.required = true;
+            select.dataset.savedValue = Number(workload.dayOff) > 0 ? String(workload.dayOff) : '';
+            select.setAttribute('aria-label', `Journée hebdomadaire de ${workload.name}`);
+            const placeholder = document.createElement('option');
+            placeholder.value = '';
+            placeholder.textContent = 'Choisir le jour libre';
+            select.append(placeholder);
+            Object.entries(data.days).forEach(([dayId, dayName]) => {
+              const option = document.createElement('option');
+              option.value = dayId;
+              option.textContent = dayName;
+              option.selected = Number(workload.dayOff) === Number(dayId);
+              select.append(option);
+            });
+            form.append(select);
+
+            const saveButton = document.createElement('button');
+            saveButton.className = 'btn btn-sm btn-outline-primary text-nowrap';
+            saveButton.type = 'submit';
+            saveButton.textContent = 'Enregistrer';
+            form.append(saveButton);
+            dayOffCell.append(form);
+          }
+          row.append(dayOffCell);
+        }
+
+        tableBody.append(row);
+      });
+      table.append(tableBody);
+      wrapper.append(table);
+      panel.replaceChildren(wrapper);
+    }
+
+    async function loadWorkloads() {
+      const hasUnsavedSelection = Array.from(panel.querySelectorAll('form[action] select[name="jour_id"]'))
+        .some((select) => select.dataset.savedValue !== undefined && select.value !== select.dataset.savedValue);
+      if (hasUnsavedSelection && !window.confirm('Les changements non enregistrés seront perdus. Actualiser quand même ?')) {
+        return;
+      }
+
+      if (refreshButton) refreshButton.disabled = true;
+      if (status) {
+        status.classList.remove('text-danger');
+        status.textContent = 'Chargement des données…';
+      }
+
+      try {
+        const response = await fetch(panel.dataset.workloadsEndpoint, {
+          headers: { Accept: 'application/json' },
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (!response.headers.get('content-type')?.includes('application/json')) {
+          throw new Error('La session a expiré ou les données ne sont pas disponibles.');
+        }
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || 'Impossible de charger les charges des enseignants.');
+        }
+
+        renderWorkloads(data);
+        if (status) {
+          status.textContent = `Données actualisées à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+        }
+      } catch (error) {
+        if (status) {
+          status.classList.add('text-danger');
+          status.textContent = error instanceof Error ? error.message : 'Impossible de charger les données.';
+        }
+      } finally {
+        if (refreshButton) refreshButton.disabled = false;
+      }
+    }
+
+    refreshButton?.addEventListener('click', loadWorkloads);
+    loadWorkloads();
   })();
 </script>
 <?php require __DIR__ . '/../partials/app_footer.php'; ?>

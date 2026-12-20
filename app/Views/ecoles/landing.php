@@ -54,6 +54,10 @@
           <h3><i class="bi bi-currency-dollar me-2"></i>Facturation & paiements</h3>
           <p>Gérez les frais scolaires, enregistrez les paiements et obtenez des rapports financiers précis.</p>
         </div>
+        <div class="feature-card">
+          <h3><i class="bi bi-calendar me-2"></i>Génération automatiques des Horaires et attribution des cours </h3>
+          <p>Gérez les horaires des cours et les attributions des charges horaires et générez un horaire dynamique sans coincidance d'heures, les journées pédagogiques des enseignants sont signalées systématiquement afin d'avoir un shcéma professionnel.</p>
+        </div>
       </div>
     </div>
   </main>

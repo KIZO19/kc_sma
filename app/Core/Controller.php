@@ -28,7 +28,6 @@ class Controller
         $data['layoutSchool'] = $layoutSchool;
 
         if ($user !== null && (int) ($user['id'] ?? 0) > 0) {
-            \App\Models\EvenementNotification::deliverDueForUser($user);
             $data['eventNotifications'] = \App\Models\EvenementNotification::getForUser((int) $user['id']);
             $data['eventNotificationsCount'] = \App\Models\EvenementNotification::countUnreadForUser((int) $user['id']);
             if (($user['role'] ?? '') === 'super_admin') {
@@ -158,6 +157,7 @@ class Controller
                 ['name' => 'Messages des écoles', 'path' => '/contact', 'icon' => 'bi-envelope'],
                 ['name' => 'Validation des comptes', 'path' => '/utilisateurs', 'icon' => 'bi-person-check'],
                 ['name' => 'Activités', 'path' => '/activities', 'icon' => 'bi-activity'],
+                ['name' => 'Manuel utilisateur', 'path' => '/manuel', 'icon' => 'bi-book'],
             ];
             return $modules;
         }
@@ -228,7 +228,24 @@ class Controller
                 ['name' => 'Événements', 'path' => '/evenements', 'icon' => 'bi-calendar-event'],
                 ['name' => 'Messages', 'path' => '/messages', 'icon' => 'bi-chat-dots'],
             ],
-            'promoteur_école', 'DE_école', 'DA_école' => [
+            'DE_école' => [
+                ['name' => 'Suivi des enseignants', 'path' => '/enseignants', 'icon' => 'bi-person-workspace'],
+                ['name' => 'Admissions', 'path' => '/inscriptions', 'icon' => 'bi-person-plus'],
+                ['name' => 'Paramètres école', 'path' => '/ecoles/settings', 'icon' => 'bi-gear'],
+                ['name' => 'Classes', 'path' => '/classes', 'icon' => 'bi-houses'],
+                ['name' => 'Options', 'path' => '/options', 'icon' => 'bi-grid-1x2'],
+                ['name' => 'Parents', 'path' => '/parents', 'icon' => 'bi-people'],
+                ['name' => 'Élèves', 'path' => '/eleves', 'icon' => 'bi-person-badge'],
+                ['name' => 'Dérogations', 'path' => '/derogations', 'icon' => 'bi-file-earmark-check'],
+                ['name' => 'Exonérations', 'path' => '/exonerations', 'icon' => 'bi-shield-minus'],
+                ['name' => 'Notes', 'path' => '/notes', 'icon' => 'bi-pencil-square'],
+                ['name' => 'Bulletins', 'path' => '/bulletins', 'icon' => 'bi-file-earmark-text'],
+                ['name' => 'Présences', 'path' => '/presences', 'icon' => 'bi-calendar-check'],
+                ['name' => 'Évaluations', 'path' => '/evaluations', 'icon' => 'bi-journal-check'],
+                ['name' => 'Événements', 'path' => '/evenements', 'icon' => 'bi-calendar-event'],
+                ['name' => 'Générer mot de passe', 'path' => '/ecoles/generatePassword', 'icon' => 'bi-key'],
+            ],
+            'promoteur_école', 'DA_école' => [
                 ['name' => 'Admissions', 'path' => '/inscriptions', 'icon' => 'bi-person-plus'],
                 ['name' => 'Paramètres école', 'path' => '/ecoles/settings', 'icon' => 'bi-gear'],
                 ['name' => 'Utilisateurs', 'path' => '/utilisateurs', 'icon' => 'bi-person-check'],

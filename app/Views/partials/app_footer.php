@@ -124,7 +124,7 @@
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
   <script src="<?= BASE_URL ?>/assets/adminlte.min.js"></script>
   <script src="<?= BASE_URL ?>/assets/app-datagrid.js"></script>
-  <script src="<?= BASE_URL ?>/assets/live-notifications.js" defer></script>
+  <script src="<?= BASE_URL ?>/assets/live-notifications.js?v=ux-20261129" defer></script>
   <script src="<?= BASE_URL ?>/assets/floating-buttons.js" defer></script>
   <?php if (AI_CHAT_ENABLED && !empty($user['id'])): ?>
   <script src="<?= BASE_URL ?>/assets/ai-chat.js" defer></script>
@@ -167,6 +167,14 @@
       const searchToggle = document.getElementById('navbarSearchToggle');
       const searchForm = document.getElementById('navbarSearchForm');
       const searchClose = document.getElementById('navbarSearchClose');
+      function closeSearch() {
+        if (!searchForm) {
+          return;
+        }
+        searchForm.classList.add('d-none');
+        searchToggle?.setAttribute('aria-expanded', 'false');
+        searchToggle?.focus();
+      }
       const themeButtons = document.querySelectorAll('[data-theme-mode]');
       const currentMode = getThemeMode();
       const themeCookieExists = Boolean(getCookieValue(themeCookieName));
@@ -235,8 +243,10 @@
       if (searchToggle && searchForm) {
         searchToggle.addEventListener('click', function (event) {
           event.preventDefault();
-          searchForm.classList.toggle('d-none');
-          if (!searchForm.classList.contains('d-none')) {
+          const isOpen = searchForm.classList.contains('d-none');
+          searchForm.classList.toggle('d-none', !isOpen);
+          searchToggle.setAttribute('aria-expanded', String(isOpen));
+          if (isOpen) {
             searchForm.querySelector('input[type="search"]')?.focus();
           }
         });
@@ -276,15 +286,26 @@
           sidebarBackdrop.style.display = isOpen && isMobile ? 'block' : 'none';
         }
         if (sidebarToggle) {
-          sidebarToggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+          const isExpanded = isMobile
+            ? isOpen
+            : !document.body.classList.contains('sidebar-collapse');
+          sidebarToggle.setAttribute('aria-expanded', String(isExpanded));
         }
         document.body.classList.toggle('sidebar-open', isOpen && isMobile);
       }
 
+      syncSidebarState(document.body.classList.contains('sidebar-open'));
+
       if (sidebarToggle && appSidebar) {
         sidebarToggle.addEventListener('click', function () {
           if (window.innerWidth < 768) {
-            syncSidebarState(!document.body.classList.contains('sidebar-open'));
+            const isOpen = !document.body.classList.contains('sidebar-open');
+            syncSidebarState(isOpen);
+            if (isOpen) {
+              document.getElementById('sidebarSearchInput')?.focus();
+            } else {
+              sidebarToggle.focus();
+            }
           } else {
             document.body.classList.toggle('sidebar-collapse');
             syncSidebarState(false);
@@ -312,14 +333,20 @@
       });
 
       document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && document.body.classList.contains('sidebar-open')) {
+        if (event.key !== 'Escape') {
+          return;
+        }
+        if (document.body.classList.contains('sidebar-open')) {
           syncSidebarState(false);
+          sidebarToggle?.focus();
+        } else if (searchForm && !searchForm.classList.contains('d-none')) {
+          closeSearch();
         }
       });
 
       if (searchClose && searchForm) {
         searchClose.addEventListener('click', function () {
-          searchForm.classList.add('d-none');
+          closeSearch();
         });
       }
 

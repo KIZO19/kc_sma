@@ -72,6 +72,75 @@ class UserMessage
         }
     }
 
+    public static function notifyAdministratorsOfSchoolRegistration(
+        int $schoolId,
+        string $schoolName,
+        string $promoterName,
+        string $promoterIdentifier,
+        string $adminName,
+        string $adminIdentifier
+    ): int {
+        if (
+            $schoolId <= 0
+            || trim($schoolName) === ''
+            || trim($promoterName) === ''
+            || trim($promoterIdentifier) === ''
+            || trim($adminName) === ''
+            || trim($adminIdentifier) === ''
+        ) {
+            throw new \InvalidArgumentException('Les informations de notification de l’école sont incomplètes.');
+        }
+
+        self::ensureTable();
+        $db = Database::getConnection();
+        $administratorIds = $db->query(
+            "SELECT id FROM utilisateurs WHERE role = 'super_admin' AND statut = 'Actif' ORDER BY id"
+        )->fetchAll(PDO::FETCH_COLUMN);
+        if ($administratorIds === []) {
+            throw new \RuntimeException('Aucun super-administrateur actif ne peut recevoir la notification.');
+        }
+
+        $title = 'Nouvelle demande de création d’école';
+        $body = $schoolName . ' demande la création d’un compte école.'
+            . "\nPromoteur : " . $promoterName . ' (' . $promoterIdentifier . ')'
+            . "\nAdministrateur : " . $adminName . ' (' . $adminIdentifier . ')';
+        $administratorIds = array_map('intval', $administratorIds);
+
+        $db->beginTransaction();
+        try {
+            foreach ($administratorIds as $administratorId) {
+                if (!self::create(
+                    $administratorId,
+                    'school_registration_request',
+                    $schoolId,
+                    $title,
+                    $body,
+                    false
+                )) {
+                    throw new \RuntimeException('Impossible d’enregistrer la notification de création d’école.');
+                }
+            }
+            $db->commit();
+        } catch (\Throwable $exception) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $exception;
+        }
+
+        foreach ($administratorIds as $administratorId) {
+            PushNotification::sendToUser(
+                $administratorId,
+                $title,
+                $body,
+                BASE_URL . '/messages',
+                'kc-sma-school-registration-' . $schoolId
+            );
+        }
+
+        return count($administratorIds);
+    }
+
     public static function notifyContactReply(
         array $recipientIds,
         int $replyId,

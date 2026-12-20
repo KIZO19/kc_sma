@@ -327,8 +327,8 @@ require __DIR__ . '/../partials/app_header.php';
               $registrationStatus = $registrationNotification['status'] ?? '';
               $registrationAlertClass = $registrationStatus === 'success' ? 'alert-success' : ($registrationStatus === 'partial' ? 'alert-warning' : 'alert-danger');
               $registrationTitle = $registrationStatus === 'success'
-                  ? 'Message de confirmation créé'
-                  : ($registrationStatus === 'partial' ? 'Message de confirmation partiel' : 'Message au parent non créé');
+                  ? 'Demandes de confirmation acceptées'
+                  : ($registrationStatus === 'partial' ? 'Demandes de confirmation partiellement acceptées' : 'Demandes de confirmation refusées ou indisponibles');
             ?>
             <div class="alert <?= $registrationAlertClass ?> alert-dismissible">
               <strong><?= htmlspecialchars($registrationTitle, ENT_QUOTES, 'UTF-8') ?></strong><br>

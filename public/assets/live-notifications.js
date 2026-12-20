@@ -29,6 +29,14 @@
     let lastRenderSignature = '';
     let audioContext = null;
     let isPolling = false;
+    let pollingStopped = false;
+    let pollTimer = null;
+    const configuredPollInterval = Number(header.dataset.notificationsInterval);
+    const pollInterval = Number.isFinite(configuredPollInterval) && configuredPollInterval >= 1000
+      ? configuredPollInterval
+      : 15000;
+    const maxPollInterval = Math.max(pollInterval, 60000);
+    let retryInterval = pollInterval;
     let soundEnabled = localStorage.getItem(soundStorageKey) !== 'false';
     let phoneNotificationsEnabled = localStorage.getItem(phoneNotificationStorageKey) === 'true';
 
@@ -511,11 +519,26 @@
       }
     }
 
+    function schedulePoll(delay = retryInterval) {
+      if (pollTimer !== null) {
+        window.clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      if (pollingStopped || document.visibilityState !== 'visible') {
+        return;
+      }
+      pollTimer = window.setTimeout(function () {
+        pollTimer = null;
+        pollNotifications();
+      }, delay);
+    }
+
     async function pollNotifications() {
-      if (isPolling || document.visibilityState !== 'visible') {
+      if (isPolling || pollingStopped || document.visibilityState !== 'visible') {
         return;
       }
       isPolling = true;
+      let succeeded = false;
       try {
         const response = await fetch(endpoint, {
           credentials: 'same-origin',
@@ -523,11 +546,11 @@
           cache: 'no-store'
         });
         if (response.status === 401) {
-          window.clearInterval(pollTimer);
+          pollingStopped = true;
           return;
         }
         if (response.redirected || !(response.headers.get('content-type') || '').includes('application/json')) {
-          window.clearInterval(pollTimer);
+          pollingStopped = true;
           return;
         }
         if (!response.ok) {
@@ -535,10 +558,15 @@
         }
         const data = await response.json();
         updateNotifications(data);
+        succeeded = true;
       } catch (error) {
         console.error('Échec de la mise à jour des notifications :', error);
       } finally {
         isPolling = false;
+        retryInterval = succeeded
+          ? pollInterval
+          : Math.min(retryInterval * 2, maxPollInterval);
+        schedulePoll();
       }
     }
 
@@ -603,15 +631,13 @@
     }, { once: true });
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible') {
-        pollNotifications();
+        schedulePoll(0);
+      } else if (pollTimer !== null) {
+        window.clearTimeout(pollTimer);
+        pollTimer = null;
       }
     });
 
-    const pollInterval = Number(header.dataset.notificationsInterval);
-    const pollTimer = window.setInterval(
-      pollNotifications,
-      Number.isFinite(pollInterval) && pollInterval >= 1000 ? pollInterval : 5000
-    );
     pollNotifications();
   });
 })();

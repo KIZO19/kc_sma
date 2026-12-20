@@ -16,8 +16,18 @@ $currencies = array_values(array_unique(array_merge(
 )));
 $formatAmount = static fn ($amount) => number_format((float) $amount, 2, ',', ' ');
 $exportColumns = [
-  'eleve' => 'Nom, postnom, prénom', 'classe' => 'Classe',
-  'paye' => 'Montant payé', 'restant' => 'Dette restante',
+  'section' => 'Section',
+  'classe' => 'Classe',
+  'eleve' => 'Nom, postnom, prénom',
+  'matricule' => 'Matricule',
+  'frais' => 'Détail des frais',
+  'initial' => 'Montant initial',
+  'paye' => 'Montant payé',
+  'exonere' => 'Montant exonéré',
+  'restant' => 'Dette restante',
+  'statut' => 'Statut',
+  'solvabilite' => 'Solvabilité',
+  'orientation' => 'Orientation',
 ];
 $exportQuery = static function (string $format, array $columns) use ($filters): string {
    $query = array_filter([
@@ -63,13 +73,10 @@ $exportQuery = static function (string $format, array $columns) use ($filters): 
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
       <div>
         <h1 class="mb-1">Recouvrements</h1>
-        <p class="text-muted mb-0">Élèves regroupés par classe, avec les dettes les plus élevées en premier.</p>
+        <p class="text-muted mb-0">Tous les élèves inscrits pour l’année active, y compris ceux sans frais applicables.</p>
       </div>
       <div class="d-flex flex-wrap gap-2">
         <a class="btn btn-primary" href="<?= BASE_URL ?>/paiements"><i class="bi bi-wallet2 me-1"></i>Enregistrer un paiement</a>
-        <a id="exportPdf" class="btn btn-outline-danger" href="<?= $exportQuery('pdf', array_keys($exportColumns)) ?>"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</a>
-        <a id="exportExcel" class="btn btn-outline-success" href="<?= $exportQuery('excel', array_keys($exportColumns)) ?>"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Excel</a>
-        <a id="exportCsv" class="btn btn-outline-secondary" href="<?= $exportQuery('csv', array_keys($exportColumns)) ?>"><i class="bi bi-filetype-csv me-1"></i>CSV</a>
       </div>
     </div>
   </div>
@@ -80,7 +87,7 @@ $exportQuery = static function (string $format, array $columns) use ($filters): 
     <div class="row g-3 mb-3">
       <div class="col-12 col-sm-6 col-xl-3">
         <div class="small-box bg-primary mb-0 h-100">
-          <div class="inner"><h3><?= (int) ($summary['students'] ?? 0) ?></h3><p>Élèves concernés</p></div>
+          <div class="inner"><h3><?= (int) ($summary['students'] ?? 0) ?></h3><p>Élèves inscrits</p></div>
           <div class="icon"><i class="bi bi-people"></i></div>
         </div>
       </div>
@@ -189,7 +196,14 @@ $exportQuery = static function (string $format, array $columns) use ($filters): 
 
     <div class="card card-outline card-primary">
       <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <h3 class="card-title mb-0">Toutes les dettes et les paiements</h3>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 w-100">
+          <h3 class="card-title mb-0">Toutes les dettes et les paiements</h3>
+          <div class="d-flex flex-wrap gap-2" role="group" aria-label="Exporter la liste des dettes et paiements">
+            <a id="exportPdf" class="btn btn-outline-danger" href="<?= $exportQuery('pdf', array_keys($exportColumns)) ?>"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</a>
+            <a id="exportExcel" class="btn btn-outline-success" href="<?= $exportQuery('excel', array_keys($exportColumns)) ?>"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Excel</a>
+            <a id="exportCsv" class="btn btn-outline-secondary" href="<?= $exportQuery('csv', array_keys($exportColumns)) ?>"><i class="bi bi-filetype-csv me-1"></i>CSV</a>
+          </div>
+        </div>
         <form method="get" action="<?= BASE_URL ?>/recouvrements" class="row g-2 align-items-end w-100">
           <div class="col-12 col-md-2"><label class="form-label small mb-1">Recherche</label><input name="q" value="<?= htmlspecialchars($filters['q'] ?? '') ?>" type="search" class="form-control" placeholder="Élève, matricule, frais"></div>
           <div class="col-6 col-md-2"><label class="form-label small mb-1">Classe</label><select name="classe" class="form-select"><option value="">Toutes les classes</option><?php foreach ($classes as $class): ?><option value="<?= (int) $class['id'] ?>" <?= (int) ($filters['classe'] ?? 0) === (int) $class['id'] ? 'selected' : '' ?>><?= htmlspecialchars($class['nom_classe'] . (!empty($class['nom_option']) ? ' · ' . $class['nom_option'] : '')) ?></option><?php endforeach; ?></select></div>
@@ -219,6 +233,7 @@ $exportQuery = static function (string $format, array $columns) use ($filters): 
             <option value="impaye">Impayé</option>
             <option value="partiel">Paiement partiel</option>
             <option value="regle">Réglé</option>
+            <option value="sans_frais">Aucun frais applicable</option>
           </select>
           <span class="small text-muted"><?= number_format(count($debts), 0, ',', ' ') ?> élève(s)</span>
           <label class="small text-muted ms-md-auto" for="recouvrementsPageSize">Lignes</label>
@@ -234,7 +249,7 @@ $exportQuery = static function (string $format, array $columns) use ($filters): 
         <?php if (empty($debts)): ?>
           <div class="p-4 text-center text-muted">
             <i class="bi bi-check-circle fs-2 d-block mb-2 text-success"></i>
-            Aucune dette enregistrée pour ces critères.
+            Aucun élève inscrit ne correspond à ces critères.
           </div>
         <?php else: ?>
           <div class="table-responsive recouvrements-grid-wrap">
@@ -267,16 +282,20 @@ $exportQuery = static function (string $format, array $columns) use ($filters): 
                       : max(array_map('floatval', array_values($remainingAmounts)) ?: [0]);
                     $hasRemaining = (bool) array_filter($remainingAmounts, static fn ($amount) => (float) $amount > 0.005);
                     $hasPaid = (bool) array_filter($paidAmounts, static fn ($amount) => (float) $amount > 0.005);
-                    $status = !$hasRemaining ? 'regle' : ($hasPaid ? 'partiel' : 'impaye');
+                    $hasFinancialData = !empty($initialAmounts) || !empty($paidAmounts) || !empty($exoneratedAmounts);
+                    $status = !$hasFinancialData ? 'sans_frais' : (!$hasRemaining ? 'regle' : ($hasPaid ? 'partiel' : 'impaye'));
                     $name = \App\Core\PersonName::format($debt);
                     $studentSection = trim((string) ($debt['nom_section'] ?? 'Section non définie')) ?: 'Section non définie';
                     $studentClass = trim((string) ($debt['nom_classe'] ?? 'Classe non définie')) ?: 'Classe non définie';
                     $classLabel = $studentClass . (!empty($debt['nom_option']) ? ' · ' . $debt['nom_option'] : '');
                     $detailsId = 'rec-fees-' . (int) $debt['eleve_id'];
-                    $formatAmounts = static function (array $amounts) use ($formatAmount): string {
+                    $formatAmounts = static function (array $amounts, bool $showZero = false) use ($formatAmount): string {
                       $values = [];
                       foreach ($amounts as $currency => $amount) {
                         $values[] = '<div>' . $formatAmount($amount) . ' <span class="text-muted">' . htmlspecialchars((string) $currency, ENT_QUOTES, 'UTF-8') . '</span></div>';
+                      }
+                      if (!$values && $showZero) {
+                        return '<div class="rec-money-stack">0</div>';
                       }
                       return $values ? '<div class="rec-money-stack">' . implode('', $values) . '</div>' : '<span class="text-muted">—</span>';
                     };
@@ -290,11 +309,12 @@ $exportQuery = static function (string $format, array $columns) use ($filters): 
                     </td>
                     <td class="text-center"><span class="badge text-bg-light border"><?= count($debt['frais_details'] ?? []) ?></span></td>
                     <td class="text-end"><?= $formatAmounts($initialAmounts) ?></td>
-                    <td class="text-end text-success fw-semibold"><?= $formatAmounts($paidAmounts) ?></td>
+                    <td class="text-end text-success fw-semibold"><?= $formatAmounts($paidAmounts, true) ?></td>
                     <td class="text-end text-primary"><?= $formatAmounts($exoneratedAmounts) ?></td>
                     <td class="text-end fw-semibold <?= $hasRemaining ? 'text-danger' : 'text-muted' ?>"><?= $formatAmounts($remainingAmounts) ?></td>
                     <td class="text-center">
                       <?php if ($status === 'regle'): ?><span class="badge rounded-pill text-bg-success rec-status">Réglé</span>
+                      <?php elseif ($status === 'sans_frais'): ?><span class="badge rounded-pill text-bg-secondary rec-status">Aucun frais</span>
                       <?php elseif ($status === 'partiel'): ?><span class="badge rounded-pill text-bg-warning rec-status">Partiel</span>
                       <?php else: ?><span class="badge rounded-pill text-bg-danger rec-status">Impayé</span><?php endif; ?>
                     </td>
@@ -330,6 +350,9 @@ $exportQuery = static function (string $format, array $columns) use ($filters): 
                         <table class="table table-sm table-bordered bg-white mb-0 rec-fee-table">
                           <thead><tr><th>Frais</th><th class="text-end">Montant prévu</th><th class="text-end">Déjà payé</th><th class="text-end">Exonéré</th><th class="text-end">Reste dû</th></tr></thead>
                           <tbody>
+                            <?php if (empty($debt['frais_details'])): ?>
+                              <tr><td colspan="5" class="text-center text-muted">Aucun frais applicable pour cet élève.</td></tr>
+                            <?php endif; ?>
                             <?php foreach (($debt['frais_details'] ?? []) as $feeName => $feeAmounts): ?>
                               <tr>
                                 <td><?= htmlspecialchars($feeName) ?></td>

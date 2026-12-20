@@ -6,6 +6,7 @@ use App\Core\Auth;
 use App\Core\Controller;
 use App\Models\PresenceAgent;
 use App\Models\PresenceEleve;
+use App\Models\Section;
 use App\Models\User;
 
 class PresencesController extends Controller
@@ -35,7 +36,40 @@ class PresencesController extends Controller
         if ($attendanceMode === 'enseignants') {
             if (!in_array($role, ['ecole_admin', 'promoteur_école', 'DE_école'], true)) {
                 $this->redirect('/error/accessDenied');
+                return;
             }
+
+            $sections = $schoolId > 0 ? Section::getAllForSchool($schoolId) : [];
+            $requestedSectionId = (int) ($_POST['section_id'] ?? $_GET['section_id'] ?? 0);
+            if ($role === 'DE_école') {
+                $selectedSectionId = (int) ($sectionScopeId ?? 0);
+                $sections = array_values(array_filter(
+                    $sections,
+                    static fn (array $section): bool => (int) $section['id'] === $selectedSectionId
+                ));
+                if ($selectedSectionId <= 0 || $sections === []) {
+                    $this->redirect('/error/accessDenied');
+                    return;
+                }
+                if ($requestedSectionId > 0 && $requestedSectionId !== $selectedSectionId) {
+                    $_SESSION['presence_error'] = 'Le DE peut gérer uniquement les enseignants du secondaire.';
+                    $this->redirect('/presences?mode=enseignants');
+                    return;
+                }
+            } else {
+                $selectedSectionId = $requestedSectionId;
+            }
+            $availableSectionIds = array_map(
+                static fn (array $section): int => (int) $section['id'],
+                $sections
+            );
+            if ($selectedSectionId > 0 && !in_array($selectedSectionId, $availableSectionIds, true)) {
+                $_SESSION['presence_error'] = 'La section choisie ne fait pas partie de cette école.';
+                $this->redirect('/presences?mode=enseignants');
+                return;
+            }
+            $attendanceSectionId = $selectedSectionId > 0 ? $selectedSectionId : null;
+            $sectionQuery = $selectedSectionId > 0 ? '&section_id=' . $selectedSectionId : '';
 
             $date = (string) ($_POST['date_jour'] ?? $_GET['date'] ?? date('Y-m-d'));
             $parsedDate = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
@@ -47,27 +81,32 @@ class PresencesController extends Controller
                 $postedToken = (string) ($_POST['csrf_token'] ?? '');
                 if ($postedToken === '' || !hash_equals($csrfToken, $postedToken)) {
                     $_SESSION['presence_error'] = 'Votre session a expiré. Rechargez la page puis réessayez.';
-                    $this->redirect('/presences?mode=enseignants');
+                    $this->redirect('/presences?mode=enseignants' . $sectionQuery);
+                    return;
                 }
 
                 try {
                     $savedCount = PresenceAgent::saveForDate(
                         $schoolId,
-                        $sectionScopeId,
+                        $attendanceSectionId,
                         $date,
                         (array) ($_POST['attendance'] ?? []),
                         (array) ($_POST['justification'] ?? [])
                     );
-                    $_SESSION['presence_success'] = $savedCount . ' présence(s) enseignante(s) enregistrée(s).';
+                    $_SESSION['presence_success'] = $savedCount === 0
+                        ? 'Aucune modification de présence à enregistrer.'
+                        : $savedCount . ' modification' . ($savedCount > 1 ? 's' : '')
+                            . ' de présence ' . ($savedCount > 1 ? 'enregistrées.' : 'enregistrée.');
                 } catch (\Throwable $exception) {
                     error_log('PresencesController teacher attendance save failed: ' . $exception->getMessage());
                     $_SESSION['presence_error'] = 'Impossible d’enregistrer les présences des enseignants.';
                 }
                 $_SESSION['attendance_csrf_token'] = bin2hex(random_bytes(32));
-                $this->redirect('/presences?mode=enseignants&date=' . rawurlencode($date));
+                $this->redirect('/presences?mode=enseignants' . $sectionQuery . '&date=' . rawurlencode($date));
+                return;
             }
 
-            $teachers = PresenceAgent::getTeachersForDate($schoolId, $sectionScopeId, $date);
+            $teachers = PresenceAgent::getTeachersForDate($schoolId, $attendanceSectionId, $date);
             $success = (string) ($_SESSION['presence_success'] ?? '');
             $error = (string) ($_SESSION['presence_error'] ?? '');
             unset($_SESSION['presence_success'], $_SESSION['presence_error']);
@@ -79,6 +118,8 @@ class PresencesController extends Controller
                 'roleLabel' => User::getRoleLabel($role),
                 'modules' => $modules,
                 'date' => $date,
+                'sections' => $sections,
+                'selectedSectionId' => $selectedSectionId,
                 'teachers' => $teachers,
                 'csrfToken' => $csrfToken,
                 'success' => $success,

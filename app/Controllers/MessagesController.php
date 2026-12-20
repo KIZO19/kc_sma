@@ -392,7 +392,7 @@ class MessagesController extends Controller
                 $this->redirect('/ecoles/subscriptions' . ($schoolId ? '?ecole_id=' . $schoolId : ''));
                 return;
             }
-            if (in_array(($user['role'] ?? ''), ['ecole_admin', 'promoteur_école', 'promoteur_ecole'], true)) {
+            if (in_array(($user['role'] ?? ''), ['ecole_admin', 'promoteur_école'], true)) {
                 $this->redirect('/ecoles/subscriptions');
                 return;
             }

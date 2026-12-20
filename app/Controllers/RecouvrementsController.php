@@ -28,7 +28,11 @@ class RecouvrementsController extends Controller
         $thresholds = (int) ($user['ecole_id'] ?? 0) > 0
             ? SeuilRecouvrement::getBySchool((int) $user['ecole_id'])
             : [];
-        $debts = $this->aggregateByStudent($this->fetchOutstandingDebts($user, $filters));
+        $debts = $this->includeEnrolledStudents(
+            $this->aggregateByStudent($this->fetchOutstandingDebts($user, $filters)),
+            $user,
+            $filters
+        );
         $this->applyCollectionOrientation($debts, $thresholds, $this->fetchStudentProtection($user));
         $this->applySolvencyStatus($debts, $thresholds);
         $solvencyRankings = $this->buildSolvencyRankings($debts, $thresholds);
@@ -100,11 +104,16 @@ class RecouvrementsController extends Controller
 
         $user = Auth::refresh() ?: Auth::user();
         $filters = $this->getFilters();
-        $debts = $this->aggregateByStudent($this->fetchOutstandingDebts($user, $filters));
+        $debts = $this->includeEnrolledStudents(
+            $this->aggregateByStudent($this->fetchOutstandingDebts($user, $filters)),
+            $user,
+            $filters
+        );
         $thresholds = (int) ($user['ecole_id'] ?? 0) > 0
             ? SeuilRecouvrement::getBySchool((int) $user['ecole_id'])
             : [];
         $this->applySolvencyStatus($debts, $thresholds);
+        $this->applyCollectionOrientation($debts, $thresholds, $this->fetchStudentProtection($user));
         $format = strtolower(trim((string) ($_GET['format'] ?? 'csv')));
         $columns = $this->getExportColumns();
 
@@ -150,7 +159,7 @@ class RecouvrementsController extends Controller
                 $dompdfClass = '\\Dompdf\\Dompdf';
                 $dompdf = new $dompdfClass();
                 $dompdf->loadHtml($html);
-                $dompdf->setPaper('A4', 'portrait');
+                $dompdf->setPaper('A4', 'landscape');
                 $dompdf->render();
                 header('Content-Type: application/pdf');
                 header('Content-Disposition: attachment; filename="recouvrements_' . date('Ymd_His') . '.pdf"');
@@ -242,6 +251,12 @@ class RecouvrementsController extends Controller
             $belowThreshold = false;
             $missingThreshold = false;
 
+            if (!$currencies) {
+                $debt['solvency_status'] = 'Aucun frais applicable';
+                $debt['solvency_level'] = 'secondary';
+                continue;
+            }
+
             foreach ($currencies as $currency) {
                 $currency = strtoupper((string) $currency);
                 if (!array_key_exists($currency, $thresholds)) {
@@ -313,6 +328,12 @@ class RecouvrementsController extends Controller
             $hasDebt = (bool) array_filter($remainingAmounts, static fn ($amount): bool => (float) $amount > 0.005);
             $protection = $protectionByStudent[$studentId] ?? null;
             $debt['derogation'] = $protection;
+
+            if (empty($debt['initial_by_currency']) && empty($debt['paid_by_currency'])) {
+                $debt['collection_status'] = 'Aucun frais applicable';
+                $debt['collection_level'] = 'secondary';
+                continue;
+            }
 
             if (!$hasDebt) {
                 $debt['collection_status'] = 'Dette réglée';
@@ -396,6 +417,7 @@ class RecouvrementsController extends Controller
             $sql .= ' AND (fs.ecole_id = :ecole_id OR EXISTS (
                          SELECT 1 FROM classes c WHERE c.ecole_id = :class_ecole_id AND (
                            fs.classe_id = c.id
+                           OR (fs.scope = \'class\' AND fs.scope_id = c.id)
                            OR (fs.scope = \'option\' AND fs.scope_id = c.option_id)
                            OR (fs.scope = \'section\' AND fs.scope_id = c.section_id)
                          )
@@ -491,6 +513,74 @@ class RecouvrementsController extends Controller
         return array_merge($stmt->fetchAll(), $this->fetchApplicableFeesWithoutDebtRows($user, $filters));
     }
 
+    private function includeEnrolledStudents(array $debts, array $user, array $filters): array
+    {
+        if (!empty($filters['frais_id'])
+            || !empty($filters['devise'])
+            || ($filters['montant_min'] !== null && $filters['montant_min'] > 0)) {
+            return $debts;
+        }
+
+        $db = Database::getConnection();
+        $sql = 'SELECT e.id AS eleve_id, e.matricule, e.nom, e.postnom, e.prenom,
+                       sec.nom_section, c.section_id, c.id AS classe_id, c.nom_classe, o.nom_option
+                FROM inscriptions i
+                INNER JOIN eleves e ON e.id = i.eleve_id
+                INNER JOIN annees_scolaires a ON a.id = i.annee_scolaire_id
+                    AND a.est_active = 1 AND a.ecole_id = e.ecole_id
+                INNER JOIN classes c ON c.id = i.classe_id AND c.ecole_id = e.ecole_id
+                LEFT JOIN sections sec ON sec.id = c.section_id
+                LEFT JOIN options o ON o.id = c.option_id
+                WHERE i.id = (SELECT latest.id FROM inscriptions latest
+                              WHERE latest.eleve_id = e.id AND latest.annee_scolaire_id = a.id
+                              ORDER BY latest.date_inscription DESC, latest.id DESC LIMIT 1)';
+        $params = [];
+        if (($user['role'] ?? '') !== 'super_admin' && (int) ($user['ecole_id'] ?? 0) > 0) {
+            $sql .= ' AND e.ecole_id = :ecole_id';
+            $params[':ecole_id'] = (int) $user['ecole_id'];
+        }
+        if (!empty($filters['section_id'])) {
+            $sql .= ' AND c.section_id = :section_id';
+            $params[':section_id'] = $filters['section_id'];
+        }
+        if (!empty($filters['classe'])) {
+            $sql .= ' AND c.id = :classe_id';
+            $params[':classe_id'] = $filters['classe'];
+        }
+        if (!empty($filters['q'])) {
+            $sql .= ' AND CONCAT_WS(\' \', e.nom, e.postnom, e.prenom, e.matricule) LIKE :search';
+            $params[':search'] = '%' . $filters['q'] . '%';
+        }
+        $sql .= ' ORDER BY c.nom_classe ASC, e.nom ASC, e.postnom ASC, e.prenom ASC';
+
+        $stmt = $db->prepare($sql);
+        $stmt->execute($params);
+        $knownStudents = array_fill_keys(array_map(
+            static fn (array $debt): int => (int) ($debt['eleve_id'] ?? 0),
+            $debts
+        ), true);
+        foreach ($stmt->fetchAll() as $student) {
+            $studentId = (int) $student['eleve_id'];
+            if (isset($knownStudents[$studentId])) {
+                continue;
+            }
+            $debts[] = $student + [
+                'frais' => [],
+                'frais_liste' => '',
+                'frais_details' => [],
+                'initial_by_currency' => [],
+                'paid_by_currency' => [],
+                'exonerated_by_currency' => [],
+                'remaining_by_currency' => [],
+                'solvency_status' => 'Aucun frais applicable',
+                'solvency_level' => 'secondary',
+            ];
+            $knownStudents[$studentId] = true;
+        }
+
+        return $debts;
+    }
+
     private function fetchApplicableFeesWithoutDebtRows(array $user, array $filters): array
     {
         $db = Database::getConnection();
@@ -570,20 +660,26 @@ class RecouvrementsController extends Controller
 
     private function getApplicableFeeScopeSql(string $feeAlias, string $classAlias): string
     {
-        return '(' . $feeAlias . '.ecole_id = ' . $classAlias . '.ecole_id AND ('
-            . 'COALESCE(' . $feeAlias . '.scope, \'class\') = \'school\' OR '
+        $scopeMatch = 'COALESCE(' . $feeAlias . '.scope, \'class\') = \'school\' OR '
             . '(COALESCE(' . $feeAlias . '.scope, \'class\') = \'class\' AND ('
             . $feeAlias . '.classe_id = ' . $classAlias . '.id OR ' . $feeAlias . '.scope_id = ' . $classAlias . '.id)) OR '
             . '(COALESCE(' . $feeAlias . '.scope, \'class\') = \'section\' AND ' . $feeAlias . '.scope_id = ' . $classAlias . '.section_id) OR '
-            . '(COALESCE(' . $feeAlias . '.scope, \'class\') = \'option\' AND ' . $feeAlias . '.scope_id = ' . $classAlias . '.option_id)'
-            . '))';
+            . '(COALESCE(' . $feeAlias . '.scope, \'class\') = \'option\' AND ' . $feeAlias . '.scope_id = ' . $classAlias . '.option_id)';
+
+        return '((' . $feeAlias . '.ecole_id = ' . $classAlias . '.ecole_id AND (' . $scopeMatch . ')) OR '
+            . '(' . $feeAlias . '.ecole_id IS NULL AND COALESCE(' . $feeAlias . '.scope, \'class\') = \'class\' AND ('
+            . $feeAlias . '.classe_id = ' . $classAlias . '.id OR ' . $feeAlias . '.scope_id = ' . $classAlias . '.id)))';
     }
 
     private function getExportColumns(): array
     {
-        $allowed = ['eleve', 'classe', 'paye', 'restant'];
+        $allowed = [
+            'eleve', 'matricule', 'section', 'classe', 'frais',
+            'initial', 'paye', 'exonere', 'restant', 'statut',
+            'solvabilite', 'orientation',
+        ];
         $requested = array_map('trim', explode(',', (string) ($_GET['colonnes'] ?? '')));
-        $columns = array_values(array_intersect($allowed, $requested));
+        $columns = array_values(array_unique(array_intersect($requested, $allowed)));
         return $columns ?: $allowed;
     }
 
@@ -674,9 +770,17 @@ class RecouvrementsController extends Controller
     {
         return array_map(static fn (string $column): string => [
             'eleve' => 'Nom, postnom, prénom',
+            'matricule' => 'Matricule',
+            'section' => 'Section',
             'classe' => 'Classe',
+            'frais' => 'Détail des frais',
+            'initial' => 'Montant initial',
             'paye' => 'Montant payé',
+            'exonere' => 'Montant exonéré',
             'restant' => 'Dette restante',
+            'statut' => 'Statut',
+            'solvabilite' => 'Solvabilité',
+            'orientation' => 'Orientation',
         ][$column], $columns);
     }
 
@@ -684,12 +788,39 @@ class RecouvrementsController extends Controller
     {
         $values = [
             'eleve' => \App\Core\PersonName::format($debt),
+            'matricule' => (string) ($debt['matricule'] ?? ''),
+            'section' => (string) ($debt['nom_section'] ?? 'Section non définie'),
             'classe' => ($debt['nom_classe'] ?? 'Classe non définie')
                 . (!empty($debt['nom_option']) ? ' - ' . $debt['nom_option'] : ''),
-            'paye' => $this->formatAmountsByCurrency($debt['paid_by_currency'] ?? []),
+            'frais' => $debt['frais_details_liste'] ?: 'Aucun frais applicable',
+            'initial' => $this->formatAmountsByCurrency($debt['initial_by_currency'] ?? []),
+            'paye' => $this->formatAmountsByCurrency($debt['paid_by_currency'] ?? []) ?: '0',
+            'exonere' => $this->formatAmountsByCurrency($debt['exonerated_by_currency'] ?? []),
             'restant' => $this->formatAmountsByCurrency($debt['remaining_by_currency'] ?? []),
+            'statut' => $this->getDebtStatus($debt),
+            'solvabilite' => (string) ($debt['solvency_status'] ?? ''),
+            'orientation' => (string) ($debt['collection_status'] ?? ''),
         ];
         return array_map(static fn (string $column): string => $values[$column], $columns);
+    }
+
+    private function getDebtStatus(array $debt): string
+    {
+        if (empty($debt['initial_by_currency']) && empty($debt['paid_by_currency'])) {
+            return 'Aucun frais applicable';
+        }
+        $hasRemaining = (bool) array_filter(
+            $debt['remaining_by_currency'] ?? [],
+            static fn ($amount): bool => (float) $amount > 0.005
+        );
+        if (!$hasRemaining) {
+            return 'Réglé';
+        }
+        $hasPaid = (bool) array_filter(
+            $debt['paid_by_currency'] ?? [],
+            static fn ($amount): bool => (float) $amount > 0.005
+        );
+        return $hasPaid ? 'Partiel' : 'Impayé';
     }
 
     private function aggregateByStudent(array $debts): array
@@ -748,7 +879,10 @@ class RecouvrementsController extends Controller
             $student['frais_liste'] = implode(', ', $student['frais']);
             $details = [];
             foreach ($student['frais_details'] as $feeName => $feeAmounts) {
-                $details[] = $feeName . ': payé ' . $this->formatAmountsByCurrency($feeAmounts['paid_by_currency'])
+                $details[] = $feeName
+                    . ': initial ' . $this->formatAmountsByCurrency($feeAmounts['initial_by_currency'])
+                    . ', payé ' . $this->formatAmountsByCurrency($feeAmounts['paid_by_currency'])
+                    . ', exonéré ' . $this->formatAmountsByCurrency($feeAmounts['exonerated_by_currency'])
                     . ', reste ' . $this->formatAmountsByCurrency($feeAmounts['remaining_by_currency']);
             }
             $student['frais_details_liste'] = implode(' | ', $details);

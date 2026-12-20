@@ -15,6 +15,9 @@ class PaymentParentNotifier
     private string $smsSender;
     private string $whatsappApiUrl;
     private string $whatsappApiToken;
+    private string $textbeeApiUrl;
+    private string $textbeeApiKey;
+    private string $textbeeDeviceId;
     private string $infobipBaseUrl;
     private string $infobipApiKey;
     private string $infobipSmsFrom;
@@ -52,6 +55,9 @@ class PaymentParentNotifier
         $this->smsSender = $smsSender ?? $this->resolveConfigValue('PAYMENT_SMS_SENDER', 'SMS_FROM');
         $this->whatsappApiUrl = $whatsappApiUrl ?? $this->resolveConfigValue('PAYMENT_WHATSAPP_API_URL', 'WHATSAPP_API_URL');
         $this->whatsappApiToken = $whatsappApiToken ?? $this->resolveConfigValue('PAYMENT_WHATSAPP_API_TOKEN', 'WHATSAPP_API_TOKEN');
+        $this->textbeeApiUrl = $this->resolveConfigValue('PAYMENT_TEXTBEE_API_URL', 'TEXTBEE_API_URL');
+        $this->textbeeApiKey = $this->resolveConfigValue('PAYMENT_TEXTBEE_API_KEY', 'TEXTBEE_API_KEY');
+        $this->textbeeDeviceId = $this->resolveConfigValue('PAYMENT_TEXTBEE_DEVICE_ID', 'TEXTBEE_DEVICE_ID');
         $this->infobipBaseUrl = $this->resolveConfigValue('PAYMENT_INFOBIP_BASE_URL', 'INFOBIP_BASE_URL');
         $this->infobipApiKey = $this->resolveConfigValue('PAYMENT_INFOBIP_API_KEY', 'INFOBIP_API_KEY');
         $this->infobipSmsFrom = $this->resolveConfigValue('PAYMENT_INFOBIP_SMS_FROM', 'INFOBIP_SMS_FROM');
@@ -388,8 +394,12 @@ class PaymentParentNotifier
         $attempts = [];
         $access = NotificationAccess::getEnabledChannels($ecoleId);
         $smsEnabled = $this->shouldSendSms() && $access['sms'];
-        $whatsappEnabled = $this->shouldSendWhatsapp() && $access['whatsapp'];
-        if ($this->provider === 'infobip') {
+        $whatsappEnabled = $this->provider !== 'textbee' && $this->shouldSendWhatsapp() && $access['whatsapp'];
+        if ($this->provider === 'textbee') {
+            if ($smsEnabled) {
+                $attempts[] = $this->sendSmsWithFallback($phone, $message, $schoolName);
+            }
+        } elseif ($this->provider === 'infobip') {
             if ($smsEnabled) {
                 $attempts[] = $this->sendSmsWithFallback($phone, $message, $schoolName);
             }
@@ -513,7 +523,11 @@ class PaymentParentNotifier
 
     private function sendSmsWithFallback(string $phone, string $message, string $schoolName): array
     {
-        if ($this->provider === 'twilio') {
+        if ($this->provider === 'textbee') {
+            $providers = [
+                'TextBee' => fn (): array => $this->sendTextBeeSms($phone, $message),
+            ];
+        } elseif ($this->provider === 'twilio') {
             $providers = [
                 'Twilio' => fn (): array => $this->sendTwilioSms($phone, $message),
                 'Infobip' => fn (): array => $this->sendInfobipSms($phone, $message, $schoolName),
@@ -602,6 +616,25 @@ class PaymentParentNotifier
         ];
 
         return $this->sendJsonRequest($baseUrl . '/sms/3/messages', $payload, $apiKey, 'sms', true);
+    }
+
+    private function sendTextBeeSms(string $phone, string $message): array
+    {
+        $apiKey = trim($this->textbeeApiKey);
+        $apiUrl = trim($this->textbeeApiUrl);
+        if ($apiKey === '' || $apiUrl === '') {
+            return ['sent' => false, 'channel' => 'sms', 'reason' => 'missing_textbee_config', 'message' => 'TextBee SMS non configuré.', 'details' => 'La clé API TextBee ou l’URL de l’API est absente.'];
+        }
+
+        $payload = [
+            'recipients' => [$phone],
+            'message' => $message,
+        ];
+        if (trim($this->textbeeDeviceId) !== '') {
+            $payload['deviceId'] = trim($this->textbeeDeviceId);
+        }
+
+        return $this->sendJsonRequest($apiUrl, $payload, $apiKey, 'sms', false, true);
     }
 
     private function sendInfobipWhatsapp(string $phone, string $message, string $schoolSender = ''): array
@@ -706,7 +739,14 @@ class PaymentParentNotifier
         return $this->sendFormRequest('https://api.twilio.com/2010-04-01/Accounts/' . $accountSid . '/Messages.json', $payload, $accountSid, $authToken, 'whatsapp');
     }
 
-    private function sendJsonRequest(string $url, array $payload, string $token = '', string $channel = 'sms', bool $infobipMode = false): array
+    private function sendJsonRequest(
+        string $url,
+        array $payload,
+        string $token = '',
+        string $channel = 'sms',
+        bool $infobipMode = false,
+        bool $textbeeMode = false
+    ): array
     {
         if ($url === '') {
             return ['sent' => false, 'channel' => $channel, 'reason' => 'missing_url', 'message' => 'URL d’envoi absente.', 'details' => 'L’URL du fournisseur est vide.'];
@@ -725,7 +765,9 @@ class PaymentParentNotifier
                 'User-Agent: KC_SMA/1.0',
             ];
             if ($token !== '') {
-                if ($infobipMode) {
+                if ($textbeeMode) {
+                    $headers[] = 'x-api-key: ' . $token;
+                } elseif ($infobipMode) {
                     $headers[] = 'Authorization: App ' . $token;
                     $headers[] = 'x-api-key: ' . $token;
                 } else {
@@ -751,7 +793,7 @@ class PaymentParentNotifier
                 curl_close($ch);
 
                 if ($response === false || $errorNo !== 0 || $statusCode >= 400) {
-                    $providerError = is_string($response) ? $this->parseProviderResponse($response, $infobipMode, $channel) : null;
+                    $providerError = is_string($response) ? $this->parseProviderResponse($response, $infobipMode, $channel, $textbeeMode) : null;
                     $details = $error ?: ($providerError['details'] ?? 'Erreur HTTP ' . $statusCode);
                     $reason = $errorNo === CURLE_OPERATION_TIMEDOUT ? 'provider_timeout' : 'provider_http_error';
                     if ($reason === 'provider_timeout') {
@@ -760,9 +802,18 @@ class PaymentParentNotifier
                     return ['sent' => false, 'channel' => $channel, 'reason' => $reason, 'message' => 'Échec de l’envoi de message au parent.', 'details' => $details];
                 }
 
-                $parsed = $this->parseProviderResponse($response, $infobipMode, $channel);
+                $parsed = $this->parseProviderResponse($response, $infobipMode, $channel, $textbeeMode);
                 if ($parsed !== null) {
                     return $parsed;
+                }
+                if ($textbeeMode) {
+                    return [
+                        'sent' => false,
+                        'channel' => $channel,
+                        'reason' => 'invalid_textbee_response',
+                        'message' => 'Réponse TextBee invalide.',
+                        'details' => 'La réponse ne confirme pas que le SMS a été ajouté à la file d’attente.',
+                    ];
                 }
 
                 return ['sent' => true, 'channel' => $channel, 'reason' => '', 'message' => 'Demande acceptée par le fournisseur.', 'details' => 'Réponse positive du fournisseur; livraison au téléphone non confirmée.'];
@@ -785,7 +836,7 @@ class PaymentParentNotifier
 
             $statusLine = $http_response_header[0] ?? '';
             if (preg_match('/\s(\d{3})(?:\s|$)/', $statusLine, $matches) && (int) $matches[1] >= 400) {
-                $providerError = $this->parseProviderResponse($response, $infobipMode, $channel);
+                $providerError = $this->parseProviderResponse($response, $infobipMode, $channel, $textbeeMode);
                 return [
                     'sent' => false,
                     'channel' => $channel,
@@ -795,9 +846,18 @@ class PaymentParentNotifier
                 ];
             }
 
-            $parsed = $this->parseProviderResponse($response, $infobipMode, $channel);
+            $parsed = $this->parseProviderResponse($response, $infobipMode, $channel, $textbeeMode);
             if ($parsed !== null) {
                 return $parsed;
+            }
+            if ($textbeeMode) {
+                return [
+                    'sent' => false,
+                    'channel' => $channel,
+                    'reason' => 'invalid_textbee_response',
+                    'message' => 'Réponse TextBee invalide.',
+                    'details' => 'La réponse ne confirme pas que le SMS a été ajouté à la file d’attente.',
+                ];
             }
 
             return ['sent' => true, 'channel' => $channel, 'reason' => '', 'message' => 'Demande acceptée par le fournisseur.', 'details' => 'Réponse positive du fournisseur; livraison au téléphone non confirmée.'];
@@ -867,7 +927,12 @@ class PaymentParentNotifier
         }
     }
 
-    private function parseProviderResponse(string $response, bool $infobipMode, string $channel): ?array
+    private function parseProviderResponse(
+        string $response,
+        bool $infobipMode,
+        string $channel,
+        bool $textbeeMode = false
+    ): ?array
     {
         if (trim($response) === '') {
             return null;
@@ -876,6 +941,34 @@ class PaymentParentNotifier
         $decoded = json_decode($response, true);
         if (!is_array($decoded)) {
             return null;
+        }
+
+        if ($textbeeMode && isset($decoded['data']) && is_array($decoded['data'])) {
+            $data = $decoded['data'];
+            if (($data['success'] ?? null) === false) {
+                return [
+                    'sent' => false,
+                    'channel' => $channel,
+                    'reason' => 'textbee_api_error',
+                    'message' => 'Échec de l’envoi de message au parent.',
+                    'details' => trim((string) ($data['message'] ?? 'TextBee a refusé la demande.')),
+                ];
+            }
+            if (($data['success'] ?? null) === true) {
+                $batchId = trim((string) ($data['smsBatchId'] ?? ''));
+                $details = 'SMS ajouté à la file TextBee; livraison au téléphone non confirmée.';
+                if ($batchId !== '') {
+                    $details .= ' Référence fournisseur : ' . $batchId . '.';
+                }
+                return [
+                    'sent' => true,
+                    'channel' => $channel,
+                    'reason' => '',
+                    'message' => 'Demande acceptée par TextBee.',
+                    'details' => $details,
+                    'provider_message_id' => $batchId,
+                ];
+            }
         }
 
         if ($infobipMode) {

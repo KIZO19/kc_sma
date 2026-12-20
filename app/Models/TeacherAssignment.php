@@ -145,6 +145,42 @@ class TeacherAssignment
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    public static function getScoreProgressByTeacher(int $schoolId, int $yearId, int $sectionId): array
+    {
+        if ($schoolId <= 0 || $yearId <= 0 || $sectionId <= 0) {
+            return [];
+        }
+
+        $stmt = Database::getConnection()->prepare(
+            'SELECT ac.agent_id,
+                    COUNT(DISTINCT ev.id) AS evaluations_total,
+                    COUNT(n.id) AS notes_saisies,
+                    COUNT(CASE WHEN ev.id IS NOT NULL THEN i.eleve_id END) AS notes_attendues
+             FROM attribution_cours ac
+             INNER JOIN classes c ON c.id = ac.classe_id AND c.ecole_id = ac.ecole_id
+             LEFT JOIN inscriptions i
+               ON i.classe_id = c.id AND i.annee_scolaire_id = ac.annee_scolaire_id
+             LEFT JOIN evaluations ev ON ev.attribution_cours_id = ac.id
+             LEFT JOIN notes n ON n.evaluation_id = ev.id AND n.eleve_id = i.eleve_id
+             WHERE ac.ecole_id = :ecole_id
+               AND ac.annee_scolaire_id = :annee_scolaire_id
+               AND c.section_id = :section_id
+             GROUP BY ac.agent_id'
+        );
+        $stmt->execute([
+            ':ecole_id' => $schoolId,
+            ':annee_scolaire_id' => $yearId,
+            ':section_id' => $sectionId,
+        ]);
+
+        $progressByTeacher = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $progress) {
+            $progressByTeacher[(int) $progress['agent_id']] = $progress;
+        }
+
+        return $progressByTeacher;
+    }
+
     public static function findEvaluation(int $evaluationId, int $agentId): ?array
     {
         $stmt = Database::getConnection()->prepare(

@@ -22,8 +22,40 @@ class SchoolTimetable
                 ecole_id INT NOT NULL,
                 section_id INT NOT NULL,
                 duree_heure_minutes SMALLINT UNSIGNED NOT NULL DEFAULT 50,
+                seuil_temps_plein SMALLINT UNSIGNED NOT NULL DEFAULT 22,
+                moments_configures TINYINT(1) NOT NULL DEFAULT 0,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 UNIQUE KEY uq_timetable_duration_section (ecole_id, section_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+        );
+        $momentsConfiguredColumn = $db->query(
+            "SHOW COLUMNS FROM parametres_horaires LIKE 'moments_configures'"
+        )->fetch();
+        if (!$momentsConfiguredColumn) {
+            $db->exec(
+                'ALTER TABLE parametres_horaires
+                 ADD COLUMN moments_configures TINYINT(1) NOT NULL DEFAULT 0'
+            );
+        }
+        $fullTimeThresholdColumn = $db->query(
+            "SHOW COLUMNS FROM parametres_horaires LIKE 'seuil_temps_plein'"
+        )->fetch();
+        if (!$fullTimeThresholdColumn) {
+            $db->exec(
+                'ALTER TABLE parametres_horaires
+                 ADD COLUMN seuil_temps_plein SMALLINT UNSIGNED NOT NULL DEFAULT 22'
+            );
+        }
+        $db->exec(
+            'CREATE TABLE IF NOT EXISTS moments_horaires (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                ecole_id INT NOT NULL,
+                section_id INT NOT NULL,
+                ordre TINYINT UNSIGNED NOT NULL,
+                nom VARCHAR(60) NOT NULL,
+                apres_heure TINYINT UNSIGNED NOT NULL,
+                duree_minutes SMALLINT UNSIGNED NOT NULL,
+                UNIQUE KEY uq_timetable_moment_order (ecole_id, section_id, ordre)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
         );
         $db->exec(
@@ -71,20 +103,57 @@ class SchoolTimetable
                 ecole_id INT NOT NULL,
                 annee_scolaire_id INT NOT NULL,
                 section_id INT NOT NULL,
+                classe_id INT NULL,
                 cours_id INT NOT NULL,
                 nature_cours ENUM(\'commun\', \'option\') NOT NULL,
                 volume_horaire_hebdo TINYINT UNSIGNED NOT NULL,
                 agent_id INT NULL,
-                UNIQUE KEY uq_course_program_section (ecole_id, annee_scolaire_id, section_id, cours_id),
+                UNIQUE KEY uq_course_program_class (ecole_id, annee_scolaire_id, section_id, cours_id, classe_id),
                 KEY idx_course_program_teacher (ecole_id, annee_scolaire_id, agent_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
         );
+        $courseClassColumn = $db->query(
+            "SHOW COLUMNS FROM programmes_cours LIKE 'classe_id'"
+        )->fetch();
+        if (!$courseClassColumn) {
+            $db->exec('ALTER TABLE programmes_cours ADD COLUMN classe_id INT NULL AFTER section_id');
+        }
+        $oldCourseProgramIndex = $db->query(
+            "SHOW INDEX FROM programmes_cours WHERE Key_name = 'uq_course_program_section'"
+        )->fetch();
+        if ($oldCourseProgramIndex) {
+            $db->exec('ALTER TABLE programmes_cours DROP INDEX uq_course_program_section');
+        }
+        $newCourseProgramIndex = $db->query(
+            "SHOW INDEX FROM programmes_cours WHERE Key_name = 'uq_course_program_class'"
+        )->fetch();
+        if (!$newCourseProgramIndex) {
+            $db->exec(
+                'ALTER TABLE programmes_cours
+                 ADD UNIQUE KEY uq_course_program_class
+                 (ecole_id, annee_scolaire_id, section_id, cours_id, classe_id)'
+            );
+        }
         $db->exec(
             'CREATE TABLE IF NOT EXISTS programmes_cours_classes (
                 programme_id INT NOT NULL,
                 classe_id INT NOT NULL,
                 PRIMARY KEY (programme_id, classe_id),
                 KEY idx_course_program_class (classe_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+        );
+        $db->exec(
+            'CREATE TABLE IF NOT EXISTS titulaires_classes (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                ecole_id INT NOT NULL,
+                annee_scolaire_id INT NOT NULL,
+                section_id INT NOT NULL,
+                classe_id INT NOT NULL,
+                enseignant_id INT NOT NULL,
+                assistant_id INT NULL,
+                UNIQUE KEY uq_class_titular_class (ecole_id, annee_scolaire_id, classe_id),
+                UNIQUE KEY uq_class_titular_teacher (ecole_id, annee_scolaire_id, enseignant_id),
+                KEY idx_class_assistant (ecole_id, annee_scolaire_id, assistant_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
         );
         $teacherPeriodUnique = $db->query(
@@ -122,6 +191,189 @@ class SchoolTimetable
         return $duration === false ? 50 : (int) $duration;
     }
 
+    public static function getFullTimeThreshold(int $schoolId, int $sectionId): int
+    {
+        if ($schoolId <= 0 || $sectionId <= 0) {
+            return 22;
+        }
+
+        self::ensureTables();
+        $stmt = Database::getConnection()->prepare(
+            'SELECT seuil_temps_plein FROM parametres_horaires
+             WHERE ecole_id = :ecole_id AND section_id = :section_id LIMIT 1'
+        );
+        $stmt->execute([':ecole_id' => $schoolId, ':section_id' => $sectionId]);
+        $threshold = $stmt->fetchColumn();
+
+        return $threshold === false ? 22 : (int) $threshold;
+    }
+
+    public static function setFullTimeThreshold(int $schoolId, int $sectionId, int $threshold): void
+    {
+        if ($schoolId <= 0 || $sectionId <= 0 || $threshold < 1 || $threshold > 34) {
+            throw new \InvalidArgumentException('Le seuil de temps plein doit être compris entre 1 et 34 heures par semaine.');
+        }
+
+        self::ensureTables();
+        $db = Database::getConnection();
+        $db->beginTransaction();
+        try {
+            $stmt = $db->prepare(
+                'INSERT INTO parametres_horaires (ecole_id, section_id, seuil_temps_plein)
+                 VALUES (:ecole_id, :section_id, :threshold)
+                 ON DUPLICATE KEY UPDATE seuil_temps_plein = VALUES(seuil_temps_plein)'
+            );
+            $stmt->execute([
+                ':ecole_id' => $schoolId,
+                ':section_id' => $sectionId,
+                ':threshold' => $threshold,
+            ]);
+
+            $clearDayOffs = $db->prepare(
+                'DELETE j FROM jours_libres_enseignants j
+                 WHERE j.ecole_id = :ecole_id
+                   AND EXISTS (
+                       SELECT 1
+                       FROM attribution_cours ac
+                       WHERE ac.ecole_id = j.ecole_id
+                         AND ac.annee_scolaire_id = j.annee_scolaire_id
+                         AND ac.agent_id = j.agent_id
+                       GROUP BY ac.agent_id
+                       HAVING SUM(ac.volume_horaire_hebdo) <= :threshold
+                   )
+                   AND EXISTS (
+                       SELECT 1
+                       FROM attribution_cours section_ac
+                       INNER JOIN classes section_c
+                         ON section_c.id = section_ac.classe_id AND section_c.ecole_id = section_ac.ecole_id
+                       WHERE section_ac.ecole_id = j.ecole_id
+                         AND section_ac.annee_scolaire_id = j.annee_scolaire_id
+                         AND section_ac.agent_id = j.agent_id
+                         AND section_c.section_id = :section_id
+                   )'
+            );
+            $clearDayOffs->execute([
+                ':ecole_id' => $schoolId,
+                ':section_id' => $sectionId,
+                ':threshold' => $threshold,
+            ]);
+            $db->commit();
+        } catch (\Throwable $exception) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    public static function getScheduleMoments(int $schoolId, int $sectionId): array
+    {
+        if ($schoolId <= 0 || $sectionId <= 0) {
+            return [];
+        }
+
+        self::ensureTables();
+        $db = Database::getConnection();
+        $configured = $db->prepare(
+            'SELECT moments_configures FROM parametres_horaires
+             WHERE ecole_id = :ecole_id AND section_id = :section_id LIMIT 1'
+        );
+        $configured->execute([':ecole_id' => $schoolId, ':section_id' => $sectionId]);
+        if ((int) $configured->fetchColumn() === 0) {
+            return self::getDefaultScheduleMoments(self::getHourDuration($schoolId, $sectionId));
+        }
+
+        $moments = $db->prepare(
+            'SELECT nom, apres_heure, duree_minutes
+             FROM moments_horaires
+             WHERE ecole_id = :ecole_id AND section_id = :section_id
+             ORDER BY ordre ASC'
+        );
+        $moments->execute([':ecole_id' => $schoolId, ':section_id' => $sectionId]);
+
+        return $moments->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public static function setScheduleMoments(int $schoolId, int $sectionId, array $moments): void
+    {
+        if ($schoolId <= 0 || $sectionId <= 0 || \count($moments) > 12) {
+            throw new \InvalidArgumentException('Les moments de l’horaire sont invalides.');
+        }
+
+        $validatedMoments = [];
+        foreach ($moments as $moment) {
+            if (!\is_array($moment)) {
+                throw new \InvalidArgumentException('Chaque moment doit préciser un nom, une heure de cours et une durée.');
+            }
+            if (
+                !\is_scalar($moment['nom'] ?? null)
+                || !\is_scalar($moment['apres_heure'] ?? null)
+                || !\is_scalar($moment['duree_minutes'] ?? null)
+            ) {
+                throw new \InvalidArgumentException('Chaque moment doit préciser un nom, une heure de cours et une durée.');
+            }
+            $name = trim((string) ($moment['nom'] ?? ''));
+            $afterPeriod = filter_var($moment['apres_heure'] ?? null, FILTER_VALIDATE_INT);
+            $duration = filter_var($moment['duree_minutes'] ?? null, FILTER_VALIDATE_INT);
+            if (
+                $name === '' || mb_strlen($name, 'UTF-8') > 60
+                || $afterPeriod === false || $afterPeriod < 1 || $afterPeriod > self::getDailyHours()
+                || $duration === false || $duration < 1 || $duration > 180
+            ) {
+                throw new \InvalidArgumentException(
+                    'Chaque moment doit avoir un nom, être placé après une heure de cours (1 à 7) et durer de 1 à 180 minutes.'
+                );
+            }
+            $validatedMoments[] = [
+                'nom' => $name,
+                'apres_heure' => $afterPeriod,
+                'duree_minutes' => $duration,
+            ];
+        }
+
+        self::ensureTables();
+        self::assertScheduleFitsDay(
+            self::getHourDuration($schoolId, $sectionId),
+            $validatedMoments
+        );
+        $db = Database::getConnection();
+        $db->beginTransaction();
+        try {
+            $configure = $db->prepare(
+                'INSERT INTO parametres_horaires (ecole_id, section_id, moments_configures)
+                 VALUES (:ecole_id, :section_id, 1)
+                 ON DUPLICATE KEY UPDATE moments_configures = 1'
+            );
+            $configure->execute([':ecole_id' => $schoolId, ':section_id' => $sectionId]);
+
+            $delete = $db->prepare(
+                'DELETE FROM moments_horaires WHERE ecole_id = :ecole_id AND section_id = :section_id'
+            );
+            $delete->execute([':ecole_id' => $schoolId, ':section_id' => $sectionId]);
+
+            $insert = $db->prepare(
+                'INSERT INTO moments_horaires (ecole_id, section_id, ordre, nom, apres_heure, duree_minutes)
+                 VALUES (:ecole_id, :section_id, :ordre, :nom, :apres_heure, :duree_minutes)'
+            );
+            foreach ($validatedMoments as $index => $moment) {
+                $insert->execute([
+                    ':ecole_id' => $schoolId,
+                    ':section_id' => $sectionId,
+                    ':ordre' => $index + 1,
+                    ':nom' => $moment['nom'],
+                    ':apres_heure' => $moment['apres_heure'],
+                    ':duree_minutes' => $moment['duree_minutes'],
+                ]);
+            }
+            $db->commit();
+        } catch (\Throwable $exception) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
     public static function setHourDuration(int $schoolId, int $sectionId, int $durationMinutes): void
     {
         if ($schoolId <= 0 || $sectionId <= 0 || $durationMinutes < 20 || $durationMinutes > 120) {
@@ -129,45 +381,8 @@ class SchoolTimetable
         }
 
         self::ensureTables();
-        $slots = Database::getConnection()->prepare(
-            'SELECT h.agent_id, h.jour_id, h.periode, c.section_id
-             FROM horaires_cours h
-             INNER JOIN classes c ON c.id = h.classe_id AND c.ecole_id = h.ecole_id
-             INNER JOIN annees_scolaires an ON an.id = h.annee_scolaire_id
-               AND an.ecole_id = h.ecole_id AND an.est_active = 1
-             WHERE h.ecole_id = :ecole_id'
-        );
-        $slots->execute([':ecole_id' => $schoolId]);
-        $slotsByTeacherDay = [];
-        foreach ($slots->fetchAll(PDO::FETCH_ASSOC) as $slot) {
-            $slotsByTeacherDay[(int) $slot['agent_id']][(int) $slot['jour_id']][] = $slot;
-        }
-        foreach ($slotsByTeacherDay as $teacherDays) {
-            foreach ($teacherDays as $teacherSlots) {
-                foreach ($teacherSlots as $index => $slot) {
-                    $section = (int) $slot['section_id'];
-                    $duration = $section === $sectionId
-                        ? $durationMinutes
-                        : self::getHourDuration($schoolId, $section);
-                    $time = self::getDailySchedule($duration)['hours'][(int) $slot['periode']];
-                    for ($otherIndex = $index + 1; $otherIndex < count($teacherSlots); $otherIndex++) {
-                        $otherSlot = $teacherSlots[$otherIndex];
-                        $otherSection = (int) $otherSlot['section_id'];
-                        $otherDuration = $otherSection === $sectionId
-                            ? $durationMinutes
-                            : self::getHourDuration($schoolId, $otherSection);
-                        $otherTime = self::getDailySchedule($otherDuration)['hours'][(int) $otherSlot['periode']];
-                        if ((int) $time['start'] < (int) $otherTime['end']
-                            && (int) $time['end'] > (int) $otherTime['start']) {
-                            throw new \InvalidArgumentException(
-                                'Cette durée créerait un chevauchement d’horaires pour un enseignant affecté à plusieurs sections.'
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
+        $moments = self::getScheduleMoments($schoolId, $sectionId);
+        self::assertScheduleFitsDay($durationMinutes, $moments);
         $stmt = Database::getConnection()->prepare(
             'INSERT INTO parametres_horaires (ecole_id, section_id, duree_heure_minutes)
              VALUES (:ecole_id, :section_id, :duree)
@@ -185,14 +400,32 @@ class SchoolTimetable
         return 7;
     }
 
-    public static function getDailySchedule(int $durationMinutes): array
+    public static function getDailySchedule(int $durationMinutes, ?array $moments = null): array
     {
         if ($durationMinutes < 1) {
             throw new \InvalidArgumentException('La durée d’une heure doit être positive.');
         }
 
+        $moments = $moments ?? self::getDefaultScheduleMoments($durationMinutes);
+        $momentsByPeriod = [];
+        foreach ($moments as $moment) {
+            $afterPeriod = (int) ($moment['apres_heure'] ?? 0);
+            $momentDuration = (int) ($moment['duree_minutes'] ?? 0);
+            $name = trim((string) ($moment['nom'] ?? ''));
+            if (
+                $afterPeriod < 1 || $afterPeriod > self::getDailyHours()
+                || $momentDuration < 1 || $name === ''
+            ) {
+                throw new \InvalidArgumentException('La configuration d’un moment de l’horaire est invalide.');
+            }
+            $momentsByPeriod[$afterPeriod][] = [
+                'nom' => $name,
+                'duree_minutes' => $momentDuration,
+            ];
+        }
+
         $currentMinute = 7 * 60 + 30;
-        $recessAfterHour = null;
+        $firstMoment = null;
         $hours = [];
         $timeline = [];
         for ($hour = 1; $hour <= self::getDailyHours(); $hour++) {
@@ -206,24 +439,59 @@ class SchoolTimetable
                 'end' => $endMinute,
             ];
             $currentMinute = $endMinute;
-            if ($recessAfterHour === null && $currentMinute >= 10 * 60) {
-                $recessAfterHour = $hour;
+            foreach ($momentsByPeriod[$hour] ?? [] as $moment) {
+                $momentEnd = $currentMinute + $moment['duree_minutes'];
                 $timeline[] = [
-                    'type' => 'recess',
+                    'type' => 'moment',
+                    'nom' => $moment['nom'],
                     'start' => $currentMinute,
-                    'end' => $currentMinute + 15,
+                    'end' => $momentEnd,
                 ];
-                $currentMinute += 15;
+                if ($firstMoment === null) {
+                    $firstMoment = [
+                        'after_hour' => $hour,
+                        'start' => $currentMinute,
+                        'end' => $momentEnd,
+                    ];
+                }
+                $currentMinute = $momentEnd;
             }
         }
 
         return [
             'hours' => $hours,
             'timeline' => $timeline,
-            'recess_after_hour' => $recessAfterHour,
-            'recess_start' => $recessAfterHour === null ? null : $hours[$recessAfterHour]['end'],
-            'recess_end' => $recessAfterHour === null ? null : $hours[$recessAfterHour]['end'] + 15,
+            'recess_after_hour' => $firstMoment['after_hour'] ?? null,
+            'recess_start' => $firstMoment['start'] ?? null,
+            'recess_end' => $firstMoment['end'] ?? null,
         ];
+    }
+
+    private static function getDefaultScheduleMoments(int $durationMinutes): array
+    {
+        $hours = self::getDailySchedule($durationMinutes, [])['hours'];
+        foreach ($hours as $period => $time) {
+            if ((int) $time['end'] >= 10 * 60) {
+                return [[
+                    'nom' => 'Récréation',
+                    'apres_heure' => (int) $period,
+                    'duree_minutes' => 15,
+                ]];
+            }
+        }
+
+        return [];
+    }
+
+    private static function assertScheduleFitsDay(int $durationMinutes, array $moments): void
+    {
+        $totalMinutes = 7 * 60 + 30 + self::getDailyHours() * $durationMinutes;
+        foreach ($moments as $moment) {
+            $totalMinutes += (int) $moment['duree_minutes'];
+        }
+        if ($totalMinutes > 24 * 60) {
+            throw new \InvalidArgumentException('Les heures de cours et les moments configurés dépassent minuit.');
+        }
     }
 
     public static function isSecondarySection(int $sectionId): bool
@@ -231,6 +499,34 @@ class SchoolTimetable
         $section = Section::findById($sectionId);
 
         return mb_strtolower(trim((string) ($section['nom_section'] ?? '')), 'UTF-8') === 'secondaire';
+    }
+
+    public static function isPrimarySection(int $sectionId): bool
+    {
+        $section = Section::findById($sectionId);
+
+        return mb_strtolower(trim((string) ($section['nom_section'] ?? '')), 'UTF-8') === 'primaire';
+    }
+
+    public static function isPrimaryOrMaternalSection(int $sectionId): bool
+    {
+        $section = Section::findById($sectionId);
+        $name = mb_strtolower(trim((string) ($section['nom_section'] ?? '')), 'UTF-8');
+
+        return in_array($name, ['primaire', 'maternelle'], true);
+    }
+
+    private static function assertSecondaryClassesHaveOptions(int $sectionId, array $classes): void
+    {
+        if (!self::isSecondarySection($sectionId)) {
+            return;
+        }
+
+        foreach ($classes as $class) {
+            if ((int) ($class['section_option_id'] ?? 0) <= 0) {
+                throw new \InvalidArgumentException('Toutes les classes du secondaire sélectionnées doivent avoir une option.');
+            }
+        }
     }
 
     public static function getAssignments(int $schoolId, int $yearId, int $sectionId, ?int $classId = null): array
@@ -289,38 +585,358 @@ class SchoolTimetable
         return $assignments;
     }
 
-    public static function getAssignmentResources(int $schoolId, int $sectionId): array
+    public static function getAssignmentResources(int $schoolId, int $sectionId, int $yearId): array
     {
+        self::ensureTables();
         $db = Database::getConnection();
         $classes = $db->prepare(
-            'SELECT c.id, c.nom_classe, o.nom_option, c.option_id
+            'SELECT c.id, c.nom_classe, o.nom_option, c.option_id, o.id AS section_option_id
              FROM classes c
-             LEFT JOIN options o ON o.id = c.option_id AND o.section_id = c.section_id
+             LEFT JOIN options o
+               ON o.id = c.option_id AND o.ecole_id = c.ecole_id AND o.section_id = c.section_id
              WHERE c.ecole_id = :ecole_id AND c.section_id = :section_id
              ORDER BY c.nom_classe, o.nom_option'
         );
         $classes->execute([':ecole_id' => $schoolId, ':section_id' => $sectionId]);
 
         $teachers = $db->prepare(
-            "SELECT ag.id, ag.nom, ag.postnom, ag.prenom, r.titre_role
+            "SELECT ag.id, ag.nom, ag.postnom, ag.prenom
              FROM agents ag
-             INNER JOIN roles_administration r ON r.id = ag.role_id
              WHERE ag.ecole_id = :ecole_id
-               AND LOWER(r.titre_role) LIKE '%enseignant%'
+               AND EXISTS (
+                    SELECT 1 FROM utilisateurs u
+                    WHERE u.ecole_id = ag.ecole_id AND u.reference_id = ag.id
+                      AND u.role = 'enseignant_école'
+               )
                AND ((:is_secondary_for_teachers = 1 AND ag.est_enseignant_secondaire = 1)
                     OR (:is_not_secondary_for_teachers = 0 AND ag.est_enseignant_secondaire = 0))
+               AND NOT EXISTS (
+                    SELECT 1
+                    FROM attribution_cours ac
+                    INNER JOIN classes assigned_class
+                      ON assigned_class.id = ac.classe_id AND assigned_class.ecole_id = ac.ecole_id
+                    WHERE ac.ecole_id = ag.ecole_id AND ac.annee_scolaire_id = :assignment_year_id
+                      AND ac.agent_id = ag.id AND assigned_class.section_id <> :assignment_section_id
+               )
+               AND NOT EXISTS (
+                    SELECT 1 FROM programmes_cours pc
+                    WHERE pc.ecole_id = ag.ecole_id AND pc.annee_scolaire_id = :program_year_id
+                      AND pc.agent_id = ag.id AND pc.section_id <> :program_section_id
+               )
+               AND NOT EXISTS (
+                    SELECT 1 FROM titulaires_classes tc
+                    WHERE tc.ecole_id = ag.ecole_id AND tc.annee_scolaire_id = :titular_year_id
+                      AND tc.enseignant_id = ag.id AND tc.section_id <> :titular_section_id
+               )
              ORDER BY ag.nom, ag.postnom, ag.prenom"
         );
         $teachers->execute([
             ':ecole_id' => $schoolId,
             ':is_secondary_for_teachers' => self::isSecondarySection($sectionId) ? 1 : 0,
             ':is_not_secondary_for_teachers' => self::isSecondarySection($sectionId) ? 1 : 0,
+            ':assignment_year_id' => $yearId,
+            ':assignment_section_id' => $sectionId,
+            ':program_year_id' => $yearId,
+            ':program_section_id' => $sectionId,
+            ':titular_year_id' => $yearId,
+            ':titular_section_id' => $sectionId,
+        ]);
+
+        $courseTeachers = $db->prepare(
+            "SELECT DISTINCT ag.id, u.nom_complet, ag.nom, ag.postnom, ag.prenom
+             FROM utilisateurs u
+             INNER JOIN agents ag ON ag.id = u.reference_id AND ag.ecole_id = u.ecole_id
+             WHERE u.ecole_id = :ecole_id AND u.role = 'enseignant_école'
+               AND (
+                    u.section_id = :account_section_id
+                    OR EXISTS (
+                        SELECT 1
+                        FROM attribution_cours ac
+                        INNER JOIN classes assigned_class
+                          ON assigned_class.id = ac.classe_id AND assigned_class.ecole_id = ac.ecole_id
+                        WHERE ac.ecole_id = ag.ecole_id AND ac.annee_scolaire_id = :assignment_year_id
+                          AND ac.agent_id = ag.id AND assigned_class.section_id = :assignment_section_id
+                    )
+               )
+             ORDER BY u.nom_complet"
+        );
+        $courseTeachers->execute([
+            ':ecole_id' => $schoolId,
+            ':account_section_id' => $sectionId,
+            ':assignment_year_id' => $yearId,
+            ':assignment_section_id' => $sectionId,
         ]);
 
         return [
             'classes' => $classes->fetchAll(PDO::FETCH_ASSOC),
             'teachers' => $teachers->fetchAll(PDO::FETCH_ASSOC),
+            'course_teachers' => $courseTeachers->fetchAll(PDO::FETCH_ASSOC),
         ];
+    }
+
+    public static function getClassTitularAssignments(int $schoolId, int $yearId, int $sectionId): array
+    {
+        self::ensureTables();
+        $stmt = Database::getConnection()->prepare(
+            'SELECT c.id AS classe_id, c.nom_classe,
+                    t.enseignant_id, ta.nom AS enseignant_nom, ta.postnom AS enseignant_postnom,
+                    ta.prenom AS enseignant_prenom,
+                    t.assistant_id, aa.nom AS assistant_nom, aa.postnom AS assistant_postnom,
+                    aa.prenom AS assistant_prenom
+             FROM classes c
+             LEFT JOIN titulaires_classes t
+               ON t.ecole_id = c.ecole_id AND t.annee_scolaire_id = :annee_scolaire_id
+              AND t.classe_id = c.id AND t.section_id = c.section_id
+             LEFT JOIN agents ta ON ta.id = t.enseignant_id AND ta.ecole_id = c.ecole_id
+             LEFT JOIN agents aa ON aa.id = t.assistant_id AND aa.ecole_id = c.ecole_id
+             WHERE c.ecole_id = :ecole_id AND c.section_id = :section_id
+             ORDER BY c.nom_classe'
+        );
+        $stmt->execute([
+            ':annee_scolaire_id' => $yearId,
+            ':ecole_id' => $schoolId,
+            ':section_id' => $sectionId,
+        ]);
+
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public static function getAvailableClassTeachers(
+        int $schoolId,
+        int $yearId,
+        int $sectionId,
+        int $classId
+    ): array {
+        self::ensureTables();
+        $stmt = Database::getConnection()->prepare(
+            "SELECT ag.id, ag.nom, ag.postnom, ag.prenom
+             FROM agents ag
+             WHERE ag.ecole_id = :ecole_id
+               AND EXISTS (
+                    SELECT 1 FROM utilisateurs u
+                    WHERE u.ecole_id = ag.ecole_id AND u.reference_id = ag.id
+                      AND u.role = 'enseignant_école'
+               )
+               AND ag.est_enseignant_secondaire = 0
+               AND NOT EXISTS (
+                    SELECT 1 FROM titulaires_classes tc
+                    WHERE tc.ecole_id = ag.ecole_id AND tc.annee_scolaire_id = :year_id
+                      AND tc.enseignant_id = ag.id AND tc.classe_id <> :class_id
+               )
+               AND NOT EXISTS (
+                    SELECT 1 FROM attribution_cours ac
+                    INNER JOIN classes assigned_class
+                      ON assigned_class.id = ac.classe_id AND assigned_class.ecole_id = ac.ecole_id
+                    WHERE ac.ecole_id = ag.ecole_id AND ac.annee_scolaire_id = :assignment_year_id
+                      AND ac.agent_id = ag.id AND assigned_class.section_id <> :assignment_section_id
+               )
+             ORDER BY ag.nom, ag.postnom, ag.prenom"
+        );
+        $stmt->execute([
+            ':ecole_id' => $schoolId,
+            ':year_id' => $yearId,
+            ':class_id' => $classId,
+            ':assignment_year_id' => $yearId,
+            ':assignment_section_id' => $sectionId,
+        ]);
+
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public static function saveClassTitular(
+        int $schoolId,
+        int $yearId,
+        int $sectionId,
+        int $classId,
+        int $teacherId,
+        ?int $assistantId
+    ): void {
+        if (
+            $schoolId <= 0 || $yearId <= 0 || $sectionId <= 0 || $classId <= 0
+            || $teacherId <= 0 || !self::isPrimaryOrMaternalSection($sectionId)
+        ) {
+            throw new \InvalidArgumentException('La classe et son enseignant titulaire sont invalides.');
+        }
+        if ($assistantId !== null && $assistantId <= 0) {
+            $assistantId = null;
+        }
+        if ($assistantId === $teacherId) {
+            throw new \InvalidArgumentException('L’assistant doit être différent de l’enseignant titulaire.');
+        }
+
+        self::ensureTables();
+        $db = Database::getConnection();
+        $class = $db->prepare(
+            'SELECT id FROM classes
+             WHERE id = :classe_id AND ecole_id = :ecole_id AND section_id = :section_id LIMIT 1'
+        );
+        $class->execute([
+            ':classe_id' => $classId,
+            ':ecole_id' => $schoolId,
+            ':section_id' => $sectionId,
+        ]);
+        if (!$class->fetchColumn()) {
+            throw new \InvalidArgumentException('Cette classe ne relève pas de votre section.');
+        }
+
+        self::assertPrimaryTeacher($db, $schoolId, $sectionId, $teacherId);
+        if ($assistantId !== null) {
+            self::assertPrimaryTeacher($db, $schoolId, $sectionId, $assistantId);
+        }
+
+        $plans = $db->prepare(
+            'SELECT pc.id, pc.cours_id, pc.agent_id, pc.volume_horaire_hebdo,
+                    (SELECT COUNT(*) FROM programmes_cours_classes all_classes
+                     WHERE all_classes.programme_id = pc.id) AS class_count,
+                    ac.id AS attribution_id, ac.agent_id AS assigned_teacher_id,
+                    ac.volume_horaire_hebdo AS assigned_volume,
+                    (SELECT COUNT(*) FROM horaires_cours h WHERE h.attribution_cours_id = ac.id) AS planned_hours,
+                    (SELECT COUNT(*) FROM evaluations ev WHERE ev.attribution_cours_id = ac.id) AS evaluation_count
+             FROM programmes_cours_classes pcc
+             INNER JOIN programmes_cours pc ON pc.id = pcc.programme_id
+             LEFT JOIN attribution_cours ac
+               ON ac.ecole_id = pc.ecole_id AND ac.annee_scolaire_id = pc.annee_scolaire_id
+              AND ac.cours_id = pc.cours_id AND ac.classe_id = pcc.classe_id
+             WHERE pc.ecole_id = :ecole_id AND pc.annee_scolaire_id = :annee_scolaire_id
+               AND pc.section_id = :section_id AND pcc.classe_id = :classe_id'
+        );
+        $plans->execute([
+            ':ecole_id' => $schoolId,
+            ':annee_scolaire_id' => $yearId,
+            ':section_id' => $sectionId,
+            ':classe_id' => $classId,
+        ]);
+        $classPlans = $plans->fetchAll(PDO::FETCH_ASSOC);
+        $currentTeacherHours = 0;
+        $newTeacherHours = 0;
+        $previousTeacherIds = [];
+        foreach ($classPlans as $plan) {
+            if ((int) $plan['class_count'] !== 1) {
+                throw new \InvalidArgumentException(
+                    'Pour définir un titulaire propre à chaque classe, modifiez les cours communs et associez-les à une seule classe.'
+                );
+            }
+            if ((int) ($plan['assigned_teacher_id'] ?? 0) === $teacherId) {
+                $currentTeacherHours += (int) ($plan['assigned_volume'] ?? 0);
+            } elseif (!empty($plan['attribution_id']) && (
+                (int) $plan['planned_hours'] > 0 || (int) $plan['evaluation_count'] > 0
+            )) {
+                throw new \InvalidArgumentException(
+                    'Retirez les créneaux et évaluations de la classe avant de changer son enseignant titulaire.'
+                );
+            }
+            if ((int) ($plan['assigned_teacher_id'] ?? 0) > 0) {
+                $previousTeacherIds[(int) $plan['assigned_teacher_id']] = true;
+            }
+            $newTeacherHours += (int) $plan['volume_horaire_hebdo'];
+        }
+
+        $existingTeacher = $db->prepare(
+            'SELECT enseignant_id FROM titulaires_classes
+             WHERE ecole_id = :ecole_id AND annee_scolaire_id = :annee_scolaire_id
+               AND classe_id = :classe_id LIMIT 1'
+        );
+        $existingTeacher->execute([
+            ':ecole_id' => $schoolId,
+            ':annee_scolaire_id' => $yearId,
+            ':classe_id' => $classId,
+        ]);
+        $oldTeacherId = (int) ($existingTeacher->fetchColumn() ?: 0);
+
+        $newWorkload = self::getWeeklyWorkload($schoolId, $yearId, $teacherId)
+            - ($teacherId === $oldTeacherId ? $currentTeacherHours : 0);
+        if ($newWorkload + $newTeacherHours > 35) {
+            throw new \InvalidArgumentException('La charge totale de cet enseignant dépasserait 35 heures par semaine.');
+        }
+
+        $db->beginTransaction();
+        try {
+            self::lockTeacherForSection($db, $schoolId, $yearId, $sectionId, $teacherId);
+            if ($assistantId !== null) {
+                self::lockTeacherForSection($db, $schoolId, $yearId, $sectionId, $assistantId);
+            }
+            $lockedWorkload = self::getWeeklyWorkload($schoolId, $yearId, $teacherId)
+                - ($teacherId === $oldTeacherId ? $currentTeacherHours : 0);
+            if ($lockedWorkload + $newTeacherHours > 35) {
+                throw new \InvalidArgumentException('La charge totale de cet enseignant dépasserait 35 heures par semaine.');
+            }
+            $titularConflict = $db->prepare(
+                'SELECT classe_id FROM titulaires_classes
+                 WHERE ecole_id = :ecole_id AND annee_scolaire_id = :annee_scolaire_id
+                   AND enseignant_id = :enseignant_id AND classe_id <> :classe_id
+                 LIMIT 1'
+            );
+            $titularConflict->execute([
+                ':ecole_id' => $schoolId,
+                ':annee_scolaire_id' => $yearId,
+                ':enseignant_id' => $teacherId,
+                ':classe_id' => $classId,
+            ]);
+            if ($titularConflict->fetchColumn()) {
+                throw new \InvalidArgumentException('Un enseignant titulaire ne peut être responsable que d’une seule classe par année scolaire.');
+            }
+
+            $saveTitular = $db->prepare(
+                'INSERT INTO titulaires_classes
+                    (ecole_id, annee_scolaire_id, section_id, classe_id, enseignant_id, assistant_id)
+                 VALUES (:ecole_id, :annee_scolaire_id, :section_id, :classe_id, :enseignant_id, :assistant_id)
+                 ON DUPLICATE KEY UPDATE
+                    enseignant_id = VALUES(enseignant_id), assistant_id = VALUES(assistant_id)'
+            );
+            $saveTitular->execute([
+                ':ecole_id' => $schoolId,
+                ':annee_scolaire_id' => $yearId,
+                ':section_id' => $sectionId,
+                ':classe_id' => $classId,
+                ':enseignant_id' => $teacherId,
+                ':assistant_id' => $assistantId,
+            ]);
+
+            $updatePlan = $db->prepare(
+                'UPDATE programmes_cours SET agent_id = :enseignant_id, classe_id = :classe_id
+                 WHERE id = :programme_id AND ecole_id = :ecole_id
+                   AND annee_scolaire_id = :annee_scolaire_id AND section_id = :section_id'
+            );
+            $saveAssignment = $db->prepare(
+                'INSERT INTO attribution_cours
+                    (ecole_id, classe_id, cours_id, agent_id, annee_scolaire_id, volume_horaire_hebdo)
+                 VALUES (:ecole_id, :classe_id, :cours_id, :enseignant_id, :annee_scolaire_id, :volume)
+                 ON DUPLICATE KEY UPDATE agent_id = VALUES(agent_id),
+                    volume_horaire_hebdo = VALUES(volume_horaire_hebdo)'
+            );
+            foreach ($classPlans as $plan) {
+                $updatePlan->execute([
+                    ':enseignant_id' => $teacherId,
+                    ':classe_id' => $classId,
+                    ':programme_id' => (int) $plan['id'],
+                    ':ecole_id' => $schoolId,
+                    ':annee_scolaire_id' => $yearId,
+                    ':section_id' => $sectionId,
+                ]);
+                $saveAssignment->execute([
+                    ':ecole_id' => $schoolId,
+                    ':classe_id' => $classId,
+                    ':cours_id' => (int) $plan['cours_id'],
+                    ':enseignant_id' => $teacherId,
+                    ':annee_scolaire_id' => $yearId,
+                    ':volume' => (int) $plan['volume_horaire_hebdo'],
+                ]);
+            }
+            $db->commit();
+        } catch (\Throwable $exception) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $exception;
+        }
+
+        self::ensureTeacherIndex($schoolId, $yearId, $teacherId);
+        foreach (array_keys($previousTeacherIds) as $previousTeacherId) {
+            if ((int) $previousTeacherId !== $teacherId) {
+                self::clearDayOffIfNotRequired($schoolId, $yearId, $sectionId, (int) $previousTeacherId);
+            }
+        }
+        self::clearDayOffIfNotRequired($schoolId, $yearId, $sectionId, $teacherId);
     }
 
     public static function getCoursePlans(int $schoolId, int $yearId, int $sectionId): array
@@ -398,6 +1014,7 @@ class SchoolTimetable
             array_map('intval', $classIds),
             static fn (int $classId): bool => $classId > 0
         )));
+        $classSpecific = self::isPrimaryOrMaternalSection($sectionId);
         if (
             $schoolId <= 0 || $yearId <= 0 || $sectionId <= 0
             || $courseName === '' || mb_strlen($courseName, 'UTF-8') > 100
@@ -406,6 +1023,9 @@ class SchoolTimetable
             || !$classIds || $weeklyHours < 1 || $weeklyHours > 35
         ) {
             throw new \InvalidArgumentException('Vérifiez le cours, les classes sélectionnées et le volume hebdomadaire (1 à 35 heures par classe).');
+        }
+        if ($classSpecific && count($classIds) !== 1) {
+            throw new \InvalidArgumentException('Au primaire et en maternelle, chaque cours doit être configuré pour une seule classe.');
         }
         if ($courseType === 'option' && count($classIds) !== 1) {
             throw new \InvalidArgumentException('Un cours d’option doit être rattaché à une seule classe.');
@@ -416,7 +1036,8 @@ class SchoolTimetable
         $placeholders = implode(',', array_fill(0, count($classIds), '?'));
         $classQuery = $db->prepare(
             "SELECT c.id, o.id AS section_option_id FROM classes c
-             LEFT JOIN options o ON o.id = c.option_id AND o.section_id = c.section_id
+             LEFT JOIN options o
+               ON o.id = c.option_id AND o.ecole_id = c.ecole_id AND o.section_id = c.section_id
             WHERE c.ecole_id = ? AND c.section_id = ? AND c.id IN ({$placeholders})"
         );
         $classQuery->execute(array_merge([$schoolId, $sectionId], $classIds));
@@ -424,6 +1045,7 @@ class SchoolTimetable
         if (count($classes) !== count($classIds)) {
             throw new \InvalidArgumentException('Une ou plusieurs classes sont hors de votre section.');
         }
+        self::assertSecondaryClassesHaveOptions($sectionId, $classes);
         if ($courseType === 'option' && empty($classes[0]['section_option_id'])) {
             throw new \InvalidArgumentException('Un cours d’option doit être rattaché à une classe qui possède une option.');
         }
@@ -454,50 +1076,85 @@ class SchoolTimetable
                 $courseId = (int) $db->lastInsertId();
             }
 
-            $existingClassPlaceholders = implode(',', array_fill(0, count($classIds), '?'));
-            $unselectedAssignments = $db->prepare(
-                'SELECT c.id FROM attribution_cours ac
-                 INNER JOIN classes c ON c.id = ac.classe_id AND c.ecole_id = ac.ecole_id
-                 WHERE ac.ecole_id = ? AND ac.annee_scolaire_id = ? AND ac.cours_id = ?
-                   AND c.section_id = ?
-                   AND c.id NOT IN (' . $existingClassPlaceholders . ')
-                 LIMIT 1'
-            );
-            $unselectedAssignments->execute(array_merge(
-                [$schoolId, $yearId, $courseId, $sectionId],
-                $classIds
-            ));
-            if ($unselectedAssignments->fetchColumn()) {
-                throw new \InvalidArgumentException('Ce cours est déjà affecté à une autre classe. Incluez cette classe dans la sélection ou utilisez un autre code.');
+            if (!$classSpecific) {
+                $existingClassPlaceholders = implode(',', array_fill(0, count($classIds), '?'));
+                $unselectedAssignments = $db->prepare(
+                    'SELECT c.id FROM attribution_cours ac
+                     INNER JOIN classes c ON c.id = ac.classe_id AND c.ecole_id = ac.ecole_id
+                     WHERE ac.ecole_id = ? AND ac.annee_scolaire_id = ? AND ac.cours_id = ?
+                       AND c.section_id = ?
+                       AND c.id NOT IN (' . $existingClassPlaceholders . ')
+                     LIMIT 1'
+                );
+                $unselectedAssignments->execute(array_merge(
+                    [$schoolId, $yearId, $courseId, $sectionId],
+                    $classIds
+                ));
+                if ($unselectedAssignments->fetchColumn()) {
+                    throw new \InvalidArgumentException('Ce cours est déjà affecté à une autre classe. Incluez cette classe dans la sélection ou utilisez un autre code.');
+                }
             }
 
             $existingPlan = $db->prepare(
                 'SELECT id FROM programmes_cours
                  WHERE ecole_id = :ecole_id AND annee_scolaire_id = :annee_scolaire_id
-                   AND section_id = :section_id AND cours_id = :cours_id LIMIT 1'
+                   AND section_id = :section_id AND cours_id = :cours_id
+                   AND (:class_specific = 0 OR classe_id = :classe_id OR classe_id IS NULL)
+                 LIMIT 1'
             );
             $existingPlan->execute([
                 ':ecole_id' => $schoolId,
                 ':annee_scolaire_id' => $yearId,
                 ':section_id' => $sectionId,
                 ':cours_id' => $courseId,
+                ':class_specific' => $classSpecific ? 1 : 0,
+                ':classe_id' => $classIds[0],
             ]);
             if ($existingPlan->fetchColumn()) {
-                throw new \InvalidArgumentException('Ce cours possède déjà une configuration pour cette année scolaire et cette section.');
+                throw new \InvalidArgumentException(
+                    $classSpecific
+                        ? 'Ce cours est déjà configuré pour cette classe. Modifiez plutôt son programme existant.'
+                        : 'Ce cours possède déjà une configuration pour cette année scolaire et cette section.'
+                );
+            }
+
+            $classTeacherId = null;
+            if ($classSpecific) {
+                $titularQuery = $db->prepare(
+                    'SELECT enseignant_id FROM titulaires_classes
+                     WHERE ecole_id = :ecole_id AND annee_scolaire_id = :annee_scolaire_id
+                       AND classe_id = :classe_id LIMIT 1'
+                );
+                $titularQuery->execute([
+                    ':ecole_id' => $schoolId,
+                    ':annee_scolaire_id' => $yearId,
+                    ':classe_id' => $classIds[0],
+                ]);
+                $classTeacherId = (int) ($titularQuery->fetchColumn() ?: 0);
+                if ($classTeacherId > 0) {
+                    if (self::getWeeklyWorkload($schoolId, $yearId, $classTeacherId) + $weeklyHours > 35) {
+                        throw new \InvalidArgumentException('La charge totale de cet enseignant dépasserait 35 heures par semaine.');
+                    }
+                    self::assertPrimaryTeacher($db, $schoolId, $sectionId, $classTeacherId);
+                }
             }
 
             $insertPlan = $db->prepare(
                 'INSERT INTO programmes_cours
-                    (ecole_id, annee_scolaire_id, section_id, cours_id, nature_cours, volume_horaire_hebdo)
-                 VALUES (:ecole_id, :annee_scolaire_id, :section_id, :cours_id, :nature_cours, :volume)'
+                    (ecole_id, annee_scolaire_id, section_id, classe_id, cours_id,
+                     nature_cours, volume_horaire_hebdo, agent_id)
+                 VALUES (:ecole_id, :annee_scolaire_id, :section_id, :classe_id, :cours_id,
+                         :nature_cours, :volume, :agent_id)'
             );
             $insertPlan->execute([
                 ':ecole_id' => $schoolId,
                 ':annee_scolaire_id' => $yearId,
                 ':section_id' => $sectionId,
+                ':classe_id' => $classSpecific ? $classIds[0] : null,
                 ':cours_id' => $courseId,
                 ':nature_cours' => $courseType,
                 ':volume' => $weeklyHours,
+                ':agent_id' => $classTeacherId ?: null,
             ]);
             $planId = (int) $db->lastInsertId();
             $insertClass = $db->prepare(
@@ -506,6 +1163,21 @@ class SchoolTimetable
             );
             foreach ($classIds as $classId) {
                 $insertClass->execute([':programme_id' => $planId, ':classe_id' => $classId]);
+            }
+            if ($classTeacherId) {
+                $assignment = $db->prepare(
+                    'INSERT INTO attribution_cours
+                        (ecole_id, classe_id, cours_id, agent_id, annee_scolaire_id, volume_horaire_hebdo)
+                     VALUES (:ecole_id, :classe_id, :cours_id, :agent_id, :annee_scolaire_id, :volume)'
+                );
+                $assignment->execute([
+                    ':ecole_id' => $schoolId,
+                    ':classe_id' => $classIds[0],
+                    ':cours_id' => $courseId,
+                    ':agent_id' => $classTeacherId,
+                    ':annee_scolaire_id' => $yearId,
+                    ':volume' => $weeklyHours,
+                ]);
             }
             $db->commit();
         } catch (\Throwable $exception) {
@@ -533,6 +1205,7 @@ class SchoolTimetable
             array_map('intval', $classIds),
             static fn (int $classId): bool => $classId > 0
         )));
+        $classSpecific = self::isPrimaryOrMaternalSection($sectionId);
         if (
             $schoolId <= 0 || $yearId <= 0 || $sectionId <= 0 || $planId <= 0
             || $courseName === '' || mb_strlen($courseName, 'UTF-8') > 100
@@ -541,6 +1214,9 @@ class SchoolTimetable
             || !$classIds || $weeklyHours < 1 || $weeklyHours > 35
         ) {
             throw new \InvalidArgumentException('Vérifiez le cours, les classes sélectionnées et le volume hebdomadaire (1 à 35 heures par classe).');
+        }
+        if ($classSpecific && count($classIds) !== 1) {
+            throw new \InvalidArgumentException('Au primaire et en maternelle, chaque cours doit être configuré pour une seule classe.');
         }
         if ($courseType === 'option' && count($classIds) !== 1) {
             throw new \InvalidArgumentException('Un cours d’option doit être rattaché à une seule classe.');
@@ -566,11 +1242,11 @@ class SchoolTimetable
         if (!$plan) {
             throw new \InvalidArgumentException('Ce cours est introuvable dans votre section.');
         }
-
         $placeholders = implode(',', array_fill(0, count($classIds), '?'));
         $classQuery = $db->prepare(
             "SELECT c.id, o.id AS section_option_id FROM classes c
-             LEFT JOIN options o ON o.id = c.option_id AND o.section_id = c.section_id
+             LEFT JOIN options o
+               ON o.id = c.option_id AND o.ecole_id = c.ecole_id AND o.section_id = c.section_id
              WHERE c.ecole_id = ? AND c.section_id = ? AND c.id IN ({$placeholders})"
         );
         $classQuery->execute(array_merge([$schoolId, $sectionId], $classIds));
@@ -578,8 +1254,35 @@ class SchoolTimetable
         if (count($classes) !== count($classIds)) {
             throw new \InvalidArgumentException('Une ou plusieurs classes sont hors de votre section.');
         }
+        self::assertSecondaryClassesHaveOptions($sectionId, $classes);
         if ($courseType === 'option' && empty($classes[0]['section_option_id'])) {
             throw new \InvalidArgumentException('Un cours d’option doit être rattaché à une classe qui possède une option.');
+        }
+
+        if ($classSpecific) {
+            $duplicatePlan = $db->prepare(
+                'SELECT pc.id
+                 FROM programmes_cours pc
+                 LEFT JOIN programmes_cours_classes pcc
+                   ON pcc.programme_id = pc.id AND pcc.classe_id = :classe_id
+                 WHERE pc.ecole_id = :ecole_id AND pc.annee_scolaire_id = :annee_scolaire_id
+                   AND pc.section_id = :section_id AND pc.cours_id = :cours_id
+                   AND pc.id <> :plan_id
+                   AND (pc.classe_id = :direct_classe_id OR (pc.classe_id IS NULL AND pcc.classe_id IS NOT NULL))
+                 LIMIT 1'
+            );
+            $duplicatePlan->execute([
+                ':classe_id' => $classIds[0],
+                ':ecole_id' => $schoolId,
+                ':annee_scolaire_id' => $yearId,
+                ':section_id' => $sectionId,
+                ':cours_id' => (int) $plan['cours_id'],
+                ':plan_id' => $planId,
+                ':direct_classe_id' => $classIds[0],
+            ]);
+            if ($duplicatePlan->fetchColumn()) {
+                throw new \InvalidArgumentException('Cette matière est déjà configurée pour la classe sélectionnée.');
+            }
         }
 
         $codeConflict = $db->prepare(
@@ -616,6 +1319,23 @@ class SchoolTimetable
         $existingClassIds = array_map(static fn (array $row): int => (int) $row['classe_id'], $existingRows);
         $removedClassIds = array_values(array_diff($existingClassIds, $classIds));
         $teacherId = (int) ($plan['agent_id'] ?? 0);
+        $targetTeacherId = $teacherId;
+        if ($classSpecific) {
+            $classTeacher = $db->prepare(
+                'SELECT enseignant_id FROM titulaires_classes
+                 WHERE ecole_id = :ecole_id AND annee_scolaire_id = :annee_scolaire_id
+                   AND classe_id = :classe_id LIMIT 1'
+            );
+            $classTeacher->execute([
+                ':ecole_id' => $schoolId,
+                ':annee_scolaire_id' => $yearId,
+                ':classe_id' => $classIds[0],
+            ]);
+            $classTeacherId = (int) ($classTeacher->fetchColumn() ?: 0);
+            if ($classTeacherId > 0) {
+                $targetTeacherId = $classTeacherId;
+            }
+        }
         $oldTeacherHours = 0;
 
         foreach ($existingRows as $row) {
@@ -632,11 +1352,20 @@ class SchoolTimetable
             if ((int) $row['planned_hours'] > $weeklyHours) {
                 throw new \InvalidArgumentException('Le nouveau volume ne peut être inférieur aux heures déjà planifiées.');
             }
+            if (
+                $targetTeacherId > 0 && $rowTeacherId !== $targetTeacherId
+                && ((int) $row['planned_hours'] > 0 || (int) $row['evaluations'] > 0)
+            ) {
+                throw new \InvalidArgumentException(
+                    'Retirez les créneaux et évaluations existants avant d’appliquer le titulaire de cette classe à ce cours.'
+                );
+            }
         }
 
-        if ($teacherId > 0) {
+        if ($targetTeacherId > 0) {
             $newTeacherHours = $weeklyHours * count($classIds);
-            $otherTeacherHours = self::getWeeklyWorkload($schoolId, $yearId, $teacherId) - $oldTeacherHours;
+            $otherTeacherHours = self::getWeeklyWorkload($schoolId, $yearId, $targetTeacherId)
+                - ($targetTeacherId === $teacherId ? $oldTeacherHours : 0);
             if ($otherTeacherHours + $newTeacherHours > 35) {
                 throw new \InvalidArgumentException('La charge totale de cet enseignant dépasserait 35 heures par semaine.');
             }
@@ -656,13 +1385,16 @@ class SchoolTimetable
             ]);
             $updatePlan = $db->prepare(
                 'UPDATE programmes_cours
-                 SET nature_cours = :nature_cours, volume_horaire_hebdo = :volume
+                 SET nature_cours = :nature_cours, volume_horaire_hebdo = :volume,
+                     classe_id = :classe_id, agent_id = :agent_id
                  WHERE id = :id AND ecole_id = :ecole_id
                    AND annee_scolaire_id = :annee_scolaire_id'
             );
             $updatePlan->execute([
                 ':nature_cours' => $courseType,
                 ':volume' => $weeklyHours,
+                ':classe_id' => $classSpecific ? $classIds[0] : null,
+                ':agent_id' => $targetTeacherId > 0 ? $targetTeacherId : null,
                 ':id' => $planId,
                 ':ecole_id' => $schoolId,
                 ':annee_scolaire_id' => $yearId,
@@ -698,19 +1430,20 @@ class SchoolTimetable
                 $upsertClass->execute([':programme_id' => $planId, ':classe_id' => $classId]);
             }
 
-            if ($teacherId > 0) {
+            if ($targetTeacherId > 0) {
                 $upsertAssignment = $db->prepare(
                     'INSERT INTO attribution_cours
                         (ecole_id, classe_id, cours_id, agent_id, annee_scolaire_id, volume_horaire_hebdo)
                      VALUES (:ecole_id, :classe_id, :cours_id, :agent_id, :annee_scolaire_id, :volume)
-                     ON DUPLICATE KEY UPDATE volume_horaire_hebdo = VALUES(volume_horaire_hebdo)'
+                     ON DUPLICATE KEY UPDATE agent_id = VALUES(agent_id),
+                        volume_horaire_hebdo = VALUES(volume_horaire_hebdo)'
                 );
                 foreach ($classIds as $classId) {
                     $upsertAssignment->execute([
                         ':ecole_id' => $schoolId,
                         ':classe_id' => $classId,
                         ':cours_id' => (int) $plan['cours_id'],
-                        ':agent_id' => $teacherId,
+                        ':agent_id' => $targetTeacherId,
                         ':annee_scolaire_id' => $yearId,
                         ':volume' => $weeklyHours,
                     ]);
@@ -724,8 +1457,11 @@ class SchoolTimetable
             throw $exception;
         }
 
-        if ($teacherId > 0) {
-            self::clearDayOffIfNotRequired($schoolId, $yearId, $teacherId);
+        if ($targetTeacherId > 0) {
+            self::clearDayOffIfNotRequired($schoolId, $yearId, $sectionId, $targetTeacherId);
+        }
+        if ($teacherId > 0 && $teacherId !== $targetTeacherId) {
+            self::clearDayOffIfNotRequired($schoolId, $yearId, $sectionId, $teacherId);
         }
     }
 
@@ -737,7 +1473,7 @@ class SchoolTimetable
         self::ensureTables();
         $db = Database::getConnection();
         $planQuery = $db->prepare(
-            'SELECT cours_id, agent_id FROM programmes_cours
+            'SELECT cours_id, agent_id, classe_id FROM programmes_cours
              WHERE id = :id AND ecole_id = :ecole_id
                AND annee_scolaire_id = :annee_scolaire_id AND section_id = :section_id LIMIT 1'
         );
@@ -753,19 +1489,26 @@ class SchoolTimetable
         }
         $courseId = (int) $plan['cours_id'];
 
+        $classQuery = $db->prepare(
+            'SELECT classe_id FROM programmes_cours_classes WHERE programme_id = :programme_id'
+        );
+        $classQuery->execute([':programme_id' => $planId]);
+        $classIds = array_map('intval', $classQuery->fetchAll(PDO::FETCH_COLUMN));
+        if (!$classIds && !empty($plan['classe_id'])) {
+            $classIds = [(int) $plan['classe_id']];
+        }
+        if (!$classIds) {
+            throw new \RuntimeException('Aucune classe n’est associée à ce cours.');
+        }
+        $classPlaceholders = implode(',', array_fill(0, count($classIds), '?'));
         $evaluationQuery = $db->prepare(
             'SELECT 1 FROM attribution_cours ac
              INNER JOIN evaluations ev ON ev.attribution_cours_id = ac.id
-             INNER JOIN classes c ON c.id = ac.classe_id AND c.ecole_id = ac.ecole_id
-             WHERE ac.ecole_id = :ecole_id AND ac.annee_scolaire_id = :annee_scolaire_id
-               AND ac.cours_id = :cours_id AND c.section_id = :section_id LIMIT 1'
+             WHERE ac.ecole_id = ? AND ac.annee_scolaire_id = ?
+               AND ac.cours_id = ? AND ac.classe_id IN (' . $classPlaceholders . ')
+             LIMIT 1'
         );
-        $evaluationQuery->execute([
-            ':ecole_id' => $schoolId,
-            ':annee_scolaire_id' => $yearId,
-            ':cours_id' => $courseId,
-            ':section_id' => $sectionId,
-        ]);
+        $evaluationQuery->execute(array_merge([$schoolId, $yearId, $courseId], $classIds));
         if ($evaluationQuery->fetchColumn()) {
             throw new \InvalidArgumentException('Ce cours possède déjà des évaluations et ne peut pas être supprimé.');
         }
@@ -775,28 +1518,16 @@ class SchoolTimetable
             $deleteSlots = $db->prepare(
                 'DELETE h FROM horaires_cours h
                  INNER JOIN attribution_cours ac ON ac.id = h.attribution_cours_id
-                 INNER JOIN classes c ON c.id = ac.classe_id AND c.ecole_id = ac.ecole_id
-                 WHERE ac.ecole_id = :ecole_id AND ac.annee_scolaire_id = :annee_scolaire_id
-                   AND ac.cours_id = :cours_id AND c.section_id = :section_id'
+                 WHERE ac.ecole_id = ? AND ac.annee_scolaire_id = ?
+                   AND ac.cours_id = ? AND ac.classe_id IN (' . $classPlaceholders . ')'
             );
-            $deleteSlots->execute([
-                ':ecole_id' => $schoolId,
-                ':annee_scolaire_id' => $yearId,
-                ':cours_id' => $courseId,
-                ':section_id' => $sectionId,
-            ]);
+            $deleteSlots->execute(array_merge([$schoolId, $yearId, $courseId], $classIds));
             $deleteAssignments = $db->prepare(
                 'DELETE ac FROM attribution_cours ac
-                 INNER JOIN classes c ON c.id = ac.classe_id AND c.ecole_id = ac.ecole_id
-                 WHERE ac.ecole_id = :ecole_id AND ac.annee_scolaire_id = :annee_scolaire_id
-                   AND ac.cours_id = :cours_id AND c.section_id = :section_id'
+                 WHERE ac.ecole_id = ? AND ac.annee_scolaire_id = ?
+                   AND ac.cours_id = ? AND ac.classe_id IN (' . $classPlaceholders . ')'
             );
-            $deleteAssignments->execute([
-                ':ecole_id' => $schoolId,
-                ':annee_scolaire_id' => $yearId,
-                ':cours_id' => $courseId,
-                ':section_id' => $sectionId,
-            ]);
+            $deleteAssignments->execute(array_merge([$schoolId, $yearId, $courseId], $classIds));
             $deleteMappings = $db->prepare('DELETE FROM programmes_cours_classes WHERE programme_id = :id');
             $deleteMappings->execute([':id' => $planId]);
             $deletePlan = $db->prepare(
@@ -834,7 +1565,7 @@ class SchoolTimetable
 
         $teacherId = (int) ($plan['agent_id'] ?? 0);
         if ($teacherId > 0) {
-            self::clearDayOffIfNotRequired($schoolId, $yearId, $teacherId);
+            self::clearDayOffIfNotRequired($schoolId, $yearId, $sectionId, $teacherId);
         }
     }
 
@@ -868,22 +1599,39 @@ class SchoolTimetable
         if (!$plan) {
             throw new \InvalidArgumentException('Ce cours est introuvable dans votre section.');
         }
+        if (self::isPrimaryOrMaternalSection($sectionId)) {
+            throw new \InvalidArgumentException(
+                'Au primaire et en maternelle, attribuez l’enseignant titulaire à la classe pour qu’il enseigne tous ses cours.'
+            );
+        }
 
         $teacherQuery = $db->prepare(
             "SELECT ag.id FROM agents ag
-             INNER JOIN roles_administration r ON r.id = ag.role_id
              WHERE ag.id = :agent_id AND ag.ecole_id = :ecole_id
-               AND LOWER(r.titre_role) LIKE '%enseignant%'
-               AND ((:is_secondary = 1 AND ag.est_enseignant_secondaire = 1)
-                    OR (:is_not_secondary = 0 AND ag.est_enseignant_secondaire = 0))
+               AND EXISTS (
+                    SELECT 1 FROM utilisateurs u
+                    WHERE u.ecole_id = ag.ecole_id AND u.reference_id = ag.id
+                      AND u.role = 'enseignant_école'
+                      AND (
+                           u.section_id = :account_section_id
+                           OR EXISTS (
+                               SELECT 1
+                               FROM attribution_cours ac
+                               INNER JOIN classes assigned_class
+                                 ON assigned_class.id = ac.classe_id AND assigned_class.ecole_id = ac.ecole_id
+                               WHERE ac.ecole_id = ag.ecole_id AND ac.annee_scolaire_id = :assignment_year_id
+                                 AND ac.agent_id = ag.id AND assigned_class.section_id = :assignment_section_id
+                           )
+                      )
+               )
              LIMIT 1"
         );
-        $isSecondary = self::isSecondarySection($sectionId) ? 1 : 0;
         $teacherQuery->execute([
             ':agent_id' => $teacherId,
             ':ecole_id' => $schoolId,
-            ':is_secondary' => $isSecondary,
-            ':is_not_secondary' => $isSecondary,
+            ':account_section_id' => $sectionId,
+            ':assignment_year_id' => $yearId,
+            ':assignment_section_id' => $sectionId,
         ]);
         if (!$teacherQuery->fetchColumn()) {
             throw new \InvalidArgumentException('L’enseignant sélectionné n’appartient pas à votre section.');
@@ -943,6 +1691,7 @@ class SchoolTimetable
 
         $db->beginTransaction();
         try {
+            self::lockTeacherForSection($db, $schoolId, $yearId, $sectionId, $teacherId);
             $saveAssignment = $db->prepare(
                 'INSERT INTO attribution_cours
                     (ecole_id, classe_id, cours_id, agent_id, annee_scolaire_id, volume_horaire_hebdo)
@@ -981,10 +1730,10 @@ class SchoolTimetable
         self::ensureTeacherIndex($schoolId, $yearId, $teacherId);
         foreach (array_keys($previousTeachers) as $previousTeacherId) {
             if ((int) $previousTeacherId !== $teacherId) {
-                self::clearDayOffIfNotRequired($schoolId, $yearId, (int) $previousTeacherId);
+                self::clearDayOffIfNotRequired($schoolId, $yearId, $sectionId, (int) $previousTeacherId);
             }
         }
-        self::clearDayOffIfNotRequired($schoolId, $yearId, $teacherId);
+        self::clearDayOffIfNotRequired($schoolId, $yearId, $sectionId, $teacherId);
     }
 
     public static function saveAssignment(
@@ -1011,12 +1760,15 @@ class SchoolTimetable
              FROM classes c
              INNER JOIN cours co ON co.ecole_id = c.ecole_id AND co.id = :cours_id
              INNER JOIN agents ag ON ag.ecole_id = c.ecole_id AND ag.id = :agent_id
-             INNER JOIN roles_administration r ON r.id = ag.role_id
              INNER JOIN annees_scolaires an ON an.ecole_id = c.ecole_id
                 AND an.id = :annee_scolaire_id AND an.est_active = 1
              WHERE c.id = :classe_id AND c.ecole_id = :ecole_id
                AND c.section_id = :section_id
-               AND LOWER(r.titre_role) LIKE '%enseignant%'
+               AND EXISTS (
+                    SELECT 1 FROM utilisateurs u
+                    WHERE u.ecole_id = ag.ecole_id AND u.reference_id = ag.id
+                      AND u.role = 'enseignant_école'
+               )
                AND ((:is_secondary_for_teacher = 1 AND ag.est_enseignant_secondaire = 1)
                     OR (:is_not_secondary_for_teacher = 0 AND ag.est_enseignant_secondaire = 0))
              LIMIT 1"
@@ -1033,6 +1785,25 @@ class SchoolTimetable
         ]);
         if (!$check->fetchColumn()) {
             throw new \InvalidArgumentException('La classe, le cours ou l’enseignant ne relève pas de votre section.');
+        }
+
+        if (self::isPrimaryOrMaternalSection($sectionId)) {
+            $classTeacher = $db->prepare(
+                'SELECT enseignant_id FROM titulaires_classes
+                 WHERE ecole_id = :ecole_id AND annee_scolaire_id = :annee_scolaire_id
+                   AND section_id = :section_id AND classe_id = :classe_id LIMIT 1'
+            );
+            $classTeacher->execute([
+                ':ecole_id' => $schoolId,
+                ':annee_scolaire_id' => $yearId,
+                ':section_id' => $sectionId,
+                ':classe_id' => $classId,
+            ]);
+            if ((int) ($classTeacher->fetchColumn() ?: 0) !== $teacherId) {
+                throw new \InvalidArgumentException(
+                    'Au primaire et en maternelle, seul le titulaire de la classe peut être affecté à ses cours.'
+                );
+            }
         }
 
         $duplicate = $db->prepare(
@@ -1109,6 +1880,7 @@ class SchoolTimetable
 
         $db->beginTransaction();
         try {
+            self::lockTeacherForSection($db, $schoolId, $yearId, $sectionId, $teacherId);
             if ($assignmentId !== null) {
                 $update = $db->prepare(
                     'UPDATE attribution_cours
@@ -1156,9 +1928,9 @@ class SchoolTimetable
         }
 
         if ($previousTeacherId !== null && $previousTeacherId !== $teacherId) {
-            self::clearDayOffIfNotRequired($schoolId, $yearId, $previousTeacherId);
+            self::clearDayOffIfNotRequired($schoolId, $yearId, $sectionId, $previousTeacherId);
         }
-        self::clearDayOffIfNotRequired($schoolId, $yearId, $teacherId);
+        self::clearDayOffIfNotRequired($schoolId, $yearId, $sectionId, $teacherId);
     }
 
     public static function getScheduleForClass(int $schoolId, int $yearId, int $classId): array
@@ -1310,7 +2082,7 @@ class SchoolTimetable
             throw $exception;
         }
 
-        self::clearDayOffIfNotRequired($schoolId, $yearId, (int) $agentId);
+        self::clearDayOffIfNotRequired($schoolId, $yearId, $sectionId, (int) $agentId);
     }
 
     public static function getScheduleForTeacher(int $schoolId, int $yearId, int $agentId): array
@@ -1336,6 +2108,10 @@ class SchoolTimetable
 
     public static function getTeacherDayOff(int $schoolId, int $yearId, int $agentId): ?int
     {
+        if (self::isTeacherAssignedToPrimarySection($schoolId, $yearId, $agentId)) {
+            return null;
+        }
+
         return self::getDayOff($schoolId, $yearId, $agentId);
     }
 
@@ -1446,13 +2222,20 @@ class SchoolTimetable
             }
         }
 
-        $dayOff = self::getDayOff($schoolId, $yearId, (int) $assignment['agent_id']);
-        if ($dayOff !== null && $dayOff === $dayId) {
-            throw new \InvalidArgumentException('Cet enseignant ne peut pas être planifié pendant sa journée hebdomadaire.');
-        }
-        $workload = self::getWeeklyWorkload($schoolId, $yearId, (int) $assignment['agent_id']);
-        if ($workload > 22 && $dayOff === null) {
-            throw new \InvalidArgumentException('Cet enseignant dépasse 22 heures par semaine. Configurez d’abord sa journée hebdomadaire.');
+        $teacherId = (int) $assignment['agent_id'];
+        if (!self::isTeacherAssignedToPrimarySection($schoolId, $yearId, $teacherId)) {
+            $dayOff = self::getDayOff($schoolId, $yearId, $teacherId);
+            if ($dayOff !== null && $dayOff === $dayId) {
+                throw new \InvalidArgumentException('Cet enseignant ne peut pas être planifié pendant sa journée hebdomadaire.');
+            }
+            $workload = self::getWeeklyWorkload($schoolId, $yearId, $teacherId);
+            $fullTimeThreshold = self::getFullTimeThreshold($schoolId, $sectionId);
+            if ($workload > $fullTimeThreshold && $dayOff === null) {
+                throw new \InvalidArgumentException(
+                    'Cet enseignant dépasse ' . $fullTimeThreshold
+                    . ' heures par semaine. Configurez d’abord sa journée hebdomadaire.'
+                );
+            }
         }
 
         $classIds = array_map(
@@ -1516,7 +2299,10 @@ class SchoolTimetable
             throw new \InvalidArgumentException('Le volume horaire hebdomadaire de cette affectation est déjà entièrement planifié.');
         }
 
-        $candidateSchedule = self::getDailySchedule(self::getHourDuration($schoolId, $sectionId));
+        $candidateSchedule = self::getDailySchedule(
+            self::getHourDuration($schoolId, $sectionId),
+            self::getScheduleMoments($schoolId, $sectionId)
+        );
         $candidateStart = (int) $candidateSchedule['hours'][$period]['start'];
         $candidateEnd = (int) $candidateSchedule['hours'][$period]['end'];
         $teacherConflict = $db->prepare(
@@ -1544,7 +2330,8 @@ class SchoolTimetable
                 continue;
             }
             $otherSchedule = self::getDailySchedule(
-                self::getHourDuration($schoolId, (int) $conflict['section_id'])
+                self::getHourDuration($schoolId, (int) $conflict['section_id']),
+                self::getScheduleMoments($schoolId, (int) $conflict['section_id'])
             );
             $otherTime = $otherSchedule['hours'][(int) $conflict['periode']];
             if ($candidateStart < (int) $otherTime['end'] && $candidateEnd > (int) $otherTime['start']) {
@@ -1690,12 +2477,22 @@ class SchoolTimetable
     public static function setWeeklyDayOff(int $schoolId, int $yearId, int $sectionId, int $agentId, ?int $dayId): void
     {
         self::ensureTables();
+        if (
+            self::isPrimarySection($sectionId)
+            || self::isTeacherAssignedToPrimarySection($schoolId, $yearId, $agentId)
+        ) {
+            throw new \InvalidArgumentException('Les enseignants du primaire n’ont pas de journée hebdomadaire.');
+        }
         if ($dayId !== null && ($dayId < 1 || $dayId > 6)) {
             throw new \InvalidArgumentException('Jour libre invalide.');
         }
+        $fullTimeThreshold = self::getFullTimeThreshold($schoolId, $sectionId);
         if ($dayId === null) {
-            if (self::getWeeklyWorkload($schoolId, $yearId, $agentId) > 22) {
-                throw new \InvalidArgumentException('Cet enseignant a droit à une journée libre, car sa charge dépasse 22 heures.');
+            if (self::getWeeklyWorkload($schoolId, $yearId, $agentId) > $fullTimeThreshold) {
+                throw new \InvalidArgumentException(
+                    'Cet enseignant a droit à une journée libre, car sa charge dépasse '
+                    . $fullTimeThreshold . ' heures.'
+                );
             }
             $delete = Database::getConnection()->prepare(
                 'DELETE FROM jours_libres_enseignants
@@ -1704,8 +2501,11 @@ class SchoolTimetable
             $delete->execute([':ecole_id' => $schoolId, ':annee_scolaire_id' => $yearId, ':agent_id' => $agentId]);
             return;
         }
-        if (self::getWeeklyWorkload($schoolId, $yearId, $agentId) <= 22) {
-            throw new \InvalidArgumentException('La journée hebdomadaire est réservée aux enseignants dépassant 22 heures.');
+        if (self::getWeeklyWorkload($schoolId, $yearId, $agentId) <= $fullTimeThreshold) {
+            throw new \InvalidArgumentException(
+                'La journée hebdomadaire est réservée aux enseignants dépassant '
+                . $fullTimeThreshold . ' heures.'
+            );
         }
 
         $teacher = Database::getConnection()->prepare(
@@ -1779,9 +2579,97 @@ class SchoolTimetable
         return (int) $stmt->fetchColumn();
     }
 
-    private static function clearDayOffIfNotRequired(int $schoolId, int $yearId, int $agentId): void
-    {
-        if (self::getWeeklyWorkload($schoolId, $yearId, $agentId) > 22) {
+    private static function lockTeacherForSection(
+        PDO $db,
+        int $schoolId,
+        int $yearId,
+        int $sectionId,
+        int $teacherId
+    ): void {
+        $teacher = $db->prepare(
+            'SELECT id FROM agents WHERE id = :agent_id AND ecole_id = :ecole_id FOR UPDATE'
+        );
+        $teacher->execute([':agent_id' => $teacherId, ':ecole_id' => $schoolId]);
+        if (!$teacher->fetchColumn()) {
+            throw new \InvalidArgumentException('L’enseignant sélectionné est introuvable dans cette école.');
+        }
+
+        $existingSection = $db->prepare(
+            'SELECT 1
+             FROM attribution_cours ac
+             INNER JOIN classes c ON c.id = ac.classe_id AND c.ecole_id = ac.ecole_id
+             WHERE ac.ecole_id = :assignment_school_id
+               AND ac.annee_scolaire_id = :assignment_year_id
+               AND ac.agent_id = :assignment_teacher_id AND c.section_id <> :assignment_section_id
+             UNION ALL
+             SELECT 1 FROM programmes_cours pc
+             WHERE pc.ecole_id = :program_school_id
+               AND pc.annee_scolaire_id = :program_year_id
+               AND pc.agent_id = :program_teacher_id AND pc.section_id <> :program_section_id
+             UNION ALL
+             SELECT 1 FROM titulaires_classes tc
+             WHERE tc.ecole_id = :titular_school_id
+               AND tc.annee_scolaire_id = :titular_year_id
+               AND tc.enseignant_id = :titular_teacher_id
+               AND tc.section_id <> :titular_section_id
+             LIMIT 1'
+        );
+        $existingSection->execute([
+            ':assignment_school_id' => $schoolId,
+            ':assignment_year_id' => $yearId,
+            ':assignment_teacher_id' => $teacherId,
+            ':assignment_section_id' => $sectionId,
+            ':program_school_id' => $schoolId,
+            ':program_year_id' => $yearId,
+            ':program_teacher_id' => $teacherId,
+            ':program_section_id' => $sectionId,
+            ':titular_school_id' => $schoolId,
+            ':titular_year_id' => $yearId,
+            ':titular_teacher_id' => $teacherId,
+            ':titular_section_id' => $sectionId,
+        ]);
+        if ($existingSection->fetchColumn()) {
+            throw new \InvalidArgumentException(
+                'Un enseignant ne peut être affecté qu’à une seule section par année scolaire.'
+            );
+        }
+    }
+
+    private static function assertPrimaryTeacher(
+        PDO $db,
+        int $schoolId,
+        int $sectionId,
+        int $teacherId
+    ): void {
+        $teacher = $db->prepare(
+            "SELECT ag.id
+             FROM agents ag
+             WHERE ag.id = :agent_id AND ag.ecole_id = :ecole_id
+               AND ag.est_enseignant_secondaire = 0
+               AND EXISTS (
+                    SELECT 1 FROM utilisateurs u
+                    WHERE u.ecole_id = ag.ecole_id AND u.reference_id = ag.id
+                      AND u.role = 'enseignant_école'
+               )
+             LIMIT 1"
+        );
+        $teacher->execute([':agent_id' => $teacherId, ':ecole_id' => $schoolId]);
+        if (!$teacher->fetchColumn() || self::isSecondarySection($sectionId)) {
+            throw new \InvalidArgumentException('Sélectionnez un enseignant du primaire ou de la maternelle de cette école.');
+        }
+    }
+
+    private static function clearDayOffIfNotRequired(
+        int $schoolId,
+        int $yearId,
+        int $sectionId,
+        int $agentId
+    ): void {
+        if (
+            !self::isTeacherAssignedToPrimarySection($schoolId, $yearId, $agentId)
+            && self::getWeeklyWorkload($schoolId, $yearId, $agentId)
+                > self::getFullTimeThreshold($schoolId, $sectionId)
+        ) {
             return;
         }
 
@@ -1790,6 +2678,29 @@ class SchoolTimetable
              WHERE ecole_id = :ecole_id AND annee_scolaire_id = :annee_scolaire_id AND agent_id = :agent_id'
         );
         $stmt->execute([':ecole_id' => $schoolId, ':annee_scolaire_id' => $yearId, ':agent_id' => $agentId]);
+    }
+
+    private static function isTeacherAssignedToPrimarySection(int $schoolId, int $yearId, int $agentId): bool
+    {
+        self::ensureTables();
+        $stmt = Database::getConnection()->prepare(
+            "SELECT EXISTS (
+                 SELECT 1
+                 FROM attribution_cours ac
+                 INNER JOIN classes c ON c.id = ac.classe_id AND c.ecole_id = ac.ecole_id
+                 INNER JOIN sections s ON s.id = c.section_id
+                 WHERE ac.ecole_id = :ecole_id AND ac.annee_scolaire_id = :annee_scolaire_id
+                   AND ac.agent_id = :agent_id
+                   AND LOWER(TRIM(s.nom_section)) = 'primaire'
+             )"
+        );
+        $stmt->execute([
+            ':ecole_id' => $schoolId,
+            ':annee_scolaire_id' => $yearId,
+            ':agent_id' => $agentId,
+        ]);
+
+        return (bool) $stmt->fetchColumn();
     }
 
     private static function ensureTeacherIndex(int $schoolId, int $yearId, int $agentId): int

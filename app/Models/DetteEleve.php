@@ -288,23 +288,39 @@ class DetteEleve
 
         $details = [];
         $debtsByFee = [];
-        $debtStmt = $db->prepare(
-            'SELECT frais_id, COALESCE(devise, \'USD\') AS devise, SUM(montant_restant) AS montant_restant
-             FROM dettes_eleves
-             WHERE eleve_id = :eleve
-             GROUP BY frais_id, COALESCE(devise, \'USD\')'
-        );
-        $debtStmt->execute([':eleve' => $eleveId]);
+        $debtSql = 'SELECT frais_id, annee_scolaire_id, COALESCE(devise, \'USD\') AS devise,
+                           SUM(montant_restant) AS montant_restant
+                    FROM dettes_eleves
+                    WHERE eleve_id = :eleve';
+        $debtParams = [':eleve' => $eleveId];
+        if ($yearId > 0) {
+            $debtSql .= ' AND (annee_scolaire_id = :year_id OR annee_scolaire_id IS NULL OR annee_scolaire_id = 0)';
+            $debtParams[':year_id'] = $yearId;
+        }
+        $debtSql .= ' GROUP BY frais_id, annee_scolaire_id, COALESCE(devise, \'USD\')';
+        $debtStmt = $db->prepare($debtSql);
+        $debtStmt->execute($debtParams);
         foreach ($debtStmt->fetchAll(PDO::FETCH_ASSOC) as $debt) {
             $feeId = (int) $debt['frais_id'];
+            $fee = $feesById[$feeId] ?? null;
+            $debtYearId = (int) ($debt['annee_scolaire_id'] ?? 0);
+            $feeYearId = (int) ($fee['annee_scolaire_id'] ?? 0);
+            if (
+                !$fee
+                || $feeYearId > 0 && $debtYearId > 0 && $feeYearId !== $debtYearId
+                || !self::isFeeApplicableToEnrollment($fee, $enrollment)
+            ) {
+                continue;
+            }
+
             $devise = strtoupper(trim((string) ($debt['devise'] ?? 'USD'))) ?: 'USD';
             $remaining = max(0.0, (float) ($debt['montant_restant'] ?? 0));
             $debtsByFee[$feeId] = true;
             if ($remaining > 0) {
                 $details[] = [
                     'frais_id' => $feeId,
-                    'type_frais' => (string) ($feesById[$feeId]['type_frais'] ?? 'Frais scolaire'),
-                    'montant_total' => (float) ($feesById[$feeId]['montant_total'] ?? 0),
+                    'type_frais' => (string) ($fee['type_frais'] ?? 'Frais scolaire'),
+                    'montant_total' => (float) ($fee['montant_total'] ?? 0),
                     'montant_restant' => $remaining,
                     'devise' => $devise,
                 ];

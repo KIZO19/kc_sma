@@ -31,7 +31,10 @@ class FraisScolaire
                           WHEN f.scope = 'school' THEN 'Toutes les options'
                           ELSE 'N/A' END AS scope_label
                  FROM frais_scolaires f
-                 LEFT JOIN classes c ON c.id = f.classe_id
+                 LEFT JOIN classes c ON c.id = COALESCE(
+                     CASE WHEN COALESCE(f.scope, 'class') = 'class' THEN f.scope_id END,
+                     f.classe_id
+                 )
                  LEFT JOIN options co ON co.id = c.option_id
                  LEFT JOIN options ao ON (f.scope = 'option' AND ao.id = f.scope_id)
                  LEFT JOIN sections ss ON (f.scope = 'section' AND ss.id = f.scope_id)

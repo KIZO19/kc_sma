@@ -46,9 +46,9 @@ unset($_SESSION['paiements_old'], $_SESSION['paiements_errors']);
               default => 'alert-danger',
             };
             $notificationTitle = match ($notificationStatus['status'] ?? '') {
-              'success' => 'Message interne créé',
-              'partial' => 'Message interne créé partiellement',
-              default => 'Message interne au parent non créé',
+              'success' => 'Demandes de notification acceptées',
+              'partial' => 'Demandes de notification partiellement acceptées',
+              default => 'Demandes de notification refusées ou indisponibles',
             };
           ?>
           <div class="alert <?= $notificationClass ?> alert-dismissible fade show" role="status">
@@ -145,12 +145,25 @@ unset($_SESSION['paiements_old'], $_SESSION['paiements_errors']);
 
               <div class="mb-3">
                 <label class="form-label" for="fraisSelect">Frais à régler</label>
-                <select name="frais_id" id="fraisSelect" class="form-select" required <?= empty($eleve) ? 'disabled' : '' ?> data-initial-fee-id="<?= (int) ($oldInput['frais_id'] ?? 0) ?>" data-initial-student-id="<?= $oldStudent ? (int) $oldStudent['id'] : 0 ?>" data-preserve-amount="<?= !empty($oldInput['montant']) ? '1' : '0' ?>">
+                <select name="frais_id" id="fraisSelect" class="form-select" required <?= empty($eleve) ? 'disabled' : '' ?> data-initial-fee-id="<?= (int) ($oldInput['frais_id'] ?? 0) ?>" data-initial-student-id="<?= $oldStudent ? (int) $oldStudent['id'] : 0 ?>">
                   <option value="">-- Sélectionner le motif --</option>
                   <?php if (!empty($eleve)): ?>
-                    <?php foreach (($fees ?? []) as $f): ?>
-                      <option value="<?= (int) $f['id'] ?>" data-amount="<?= htmlspecialchars($f['montant_total'] ?? '') ?>" data-remaining="<?= htmlspecialchars($f['remaining'] ?? '') ?>" data-devise="<?= htmlspecialchars($f['devise'] ?? 'USD') ?>" <?= ((int) ($oldInput['frais_id'] ?? 0) === (int) $f['id']) ? 'selected' : '' ?>><?= htmlspecialchars($f['type_frais'] . ' - ' . ($f['scope_label'] ?? (($f['nom_classe'] ?? '') . (!empty($f['class_option_name']) ? ' · ' . $f['class_option_name'] : '')))) ?> (<?= htmlspecialchars($f['devise'] ?? '') ?>)</option>
-                    <?php endforeach; ?>
+                    <?php if (!empty($fees)): ?>
+                      <?php foreach ($fees as $f): ?>
+                        <option
+                          value="<?= (int) $f['id'] ?>"
+                          data-amount="<?= htmlspecialchars((string) ($f['montant_total'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                          data-remaining="<?= htmlspecialchars((string) ($f['remaining'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                          data-devise="<?= htmlspecialchars($f['devise'] ?? 'USD', ENT_QUOTES, 'UTF-8') ?>"
+                          <?= ((int) ($oldInput['frais_id'] ?? 0) === (int) $f['id']) ? 'selected' : '' ?>
+                        >
+                          <?= htmlspecialchars($f['type_frais'] . ' - ' . ($f['scope_label'] ?? (($f['nom_classe'] ?? '') . (!empty($f['class_option_name']) ? ' · ' . $f['class_option_name'] : ''))), ENT_QUOTES, 'UTF-8') ?>
+                          (reste : <?= number_format((float) ($f['remaining'] ?? 0), 2, ',', ' ') ?> <?= htmlspecialchars($f['devise'] ?? 'USD', ENT_QUOTES, 'UTF-8') ?>)
+                        </option>
+                      <?php endforeach; ?>
+                    <?php else: ?>
+                      <option value="" disabled>Aucun frais restant à payer pour cet élève</option>
+                    <?php endif; ?>
                   <?php endif; ?>
                 </select>
               </div>
@@ -191,7 +204,6 @@ unset($_SESSION['paiements_old'], $_SESSION['paiements_errors']);
         <div class="card card-outline card-secondary">
           <div class="card-header"><h3 class="card-title">Compte élève</h3></div>
           <div class="card-body">
-            <p><strong>Solde dû (compte):</strong> <?= number_format((float) ($compte['solde_debiteur'] ?? 0), 2) ?></p>
             <?php if (!empty($totalDebtByCurrency) && is_array($totalDebtByCurrency)): ?>
               <div class="mb-2"><strong>Solde dû par devise :</strong></div>
               <ul class="list-unstyled mb-0">
@@ -530,18 +542,11 @@ unset($_SESSION['paiements_old'], $_SESSION['paiements_errors']);
         updateMontantHint();
         return;
       }
-      const amount = parseFloat(opt.dataset.amount || '0');
-      const remaining = parseFloat(opt.dataset.remaining || '0');
-      const feeChanged = opt.value !== lastSelectedFeeId;
-      if (feeChanged && montantInput && fraisSelect.dataset.preserveAmount !== '1') {
-        montantInput.value = remaining > 0 ? remaining.toFixed(2) : amount.toFixed(2);
-      }
       if (libelleInput && (libelleInput.value.trim() === '' || libelleInput.value === lastGeneratedFeeLabel)) {
         libelleInput.value = opt.dataset.label || opt.textContent.trim();
         lastGeneratedFeeLabel = libelleInput.value;
       }
       lastSelectedFeeId = opt.value;
-      fraisSelect.dataset.preserveAmount = '0';
       updateMontantHint();
     });
 

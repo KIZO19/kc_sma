@@ -28,9 +28,9 @@ unset($_SESSION['payment_notification_status']);
               default => 'alert-danger',
             };
             $notificationTitle = match ($notificationStatus['status'] ?? '') {
-              'success' => 'Message interne créé',
-              'partial' => 'Message interne créé partiellement',
-              default => 'Message interne au parent non créé',
+              'success' => 'Demandes de notification acceptées',
+              'partial' => 'Demandes de notification partiellement acceptées',
+              default => 'Demandes de notification refusées ou indisponibles',
             };
           ?>
           <div class="alert <?= $notificationClass ?> alert-dismissible fade show" role="alert">

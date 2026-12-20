@@ -98,14 +98,10 @@ class FraisController extends Controller
             (int) ($fee['annee_scolaire_id'] ?? 0) === (int) ($activeYear['id'] ?? 0)
         ));
         $items = array_values(array_filter($yearFees, static fn (array $fee): bool =>
-            ($fee['scope'] ?? '') === 'school'
-            && str_starts_with((string) ($fee['encodage'] ?? ''), 'ART-SCOL-')
+            str_starts_with((string) ($fee['encodage'] ?? ''), 'ART-SCOL-')
         ));
         $availableFees = array_values(array_filter($yearFees, static fn (array $fee): bool =>
-            !(
-                ($fee['scope'] ?? '') === 'school'
-                && str_starts_with((string) ($fee['encodage'] ?? ''), 'ART-SCOL-')
-            )
+            !str_starts_with((string) ($fee['encodage'] ?? ''), 'ART-SCOL-')
         ));
         $editId = (int) ($_GET['id'] ?? 0);
         $editItem = null;
@@ -126,6 +122,9 @@ class FraisController extends Controller
             $_SESSION['school_items_csrf'] = bin2hex(random_bytes(32));
         }
         $school = $ecoleId > 0 ? \App\Models\Ecole::findById($ecoleId) : null;
+        $classes = $ecoleId > 0 ? Classe::getAllBySchool($ecoleId) : [];
+        $options = $ecoleId > 0 ? Option::getAllForSchool($ecoleId) : [];
+        $sections = $ecoleId > 0 ? Section::getAllForSchool($ecoleId) : [];
         $this->view('frais/school_items', [
             'title' => APP_NAME . ' - Objets classiques',
             'user' => $user,
@@ -136,6 +135,9 @@ class FraisController extends Controller
             'schoolCurrency' => $school['devise_principale'] ?? 'USD',
             'items' => $items,
             'availableFees' => $availableFees,
+            'classes' => $classes,
+            'options' => $options,
+            'sections' => $sections,
             'editItem' => $editItem,
             'csrfToken' => $_SESSION['school_items_csrf'],
         ]);
@@ -163,10 +165,9 @@ class FraisController extends Controller
         $activeYear = AnneeScolaire::getActiveBySchool($schoolId);
         if (
             !$fee
-            || ($fee['scope'] ?? '') !== 'school'
             || (int) ($fee['annee_scolaire_id'] ?? 0) !== (int) ($activeYear['id'] ?? 0)
         ) {
-            $_SESSION['frais_errors'] = ['Frais de portée école entière introuvable pour l’année active.'];
+            $_SESSION['frais_errors'] = ['Frais introuvable pour l’année active.'];
             $this->redirect('/frais/articles');
         }
 
@@ -181,16 +182,26 @@ class FraisController extends Controller
 
         $stmt = Database::getConnection()->prepare(
             'UPDATE frais_scolaires SET encodage = :encodage
-             WHERE id = :id AND ecole_id = :ecole_id AND scope = :scope AND annee_scolaire_id = :year_id'
+             WHERE id = :id AND annee_scolaire_id = :year_id AND (
+                 ecole_id = :fee_school
+                 OR EXISTS (SELECT 1 FROM classes c WHERE c.id = frais_scolaires.classe_id AND c.ecole_id = :class_school)
+                 OR EXISTS (SELECT 1 FROM classes sc WHERE sc.option_id = frais_scolaires.scope_id AND sc.ecole_id = :option_school AND frais_scolaires.scope = \'option\')
+                 OR EXISTS (SELECT 1 FROM classes ss WHERE ss.section_id = frais_scolaires.scope_id AND ss.ecole_id = :section_school AND frais_scolaires.scope = \'section\')
+             )'
         );
         try {
             $stmt->execute([
                 ':encodage' => $newCode,
                 ':id' => $feeId,
-                ':ecole_id' => $schoolId,
-                ':scope' => 'school',
                 ':year_id' => (int) $activeYear['id'],
+                ':fee_school' => $schoolId,
+                ':class_school' => $schoolId,
+                ':option_school' => $schoolId,
+                ':section_school' => $schoolId,
             ]);
+            if ($stmt->rowCount() !== 1) {
+                throw new \RuntimeException('Le frais n’a pas pu être mis à jour pour cette école.');
+            }
         } catch (\Throwable $exception) {
             error_log('FraisController::toggleSchoolItem failed: ' . $exception->getMessage());
             $_SESSION['frais_errors'] = ['Impossible de modifier la présence de ce frais dans la fiche d’objets classiques.'];
@@ -220,6 +231,14 @@ class FraisController extends Controller
         $name = trim((string) ($_POST['type_frais'] ?? ''));
         $amount = trim((string) ($_POST['montant_total'] ?? ''));
         $id = (int) ($_POST['id'] ?? 0);
+        $scope = trim((string) ($_POST['scope'] ?? 'school'));
+        $scopeId = match ($scope) {
+            'class' => (int) ($_POST['class_select'] ?? 0),
+            'option' => (int) ($_POST['option_select'] ?? 0),
+            'section' => (int) ($_POST['section_select'] ?? 0),
+            default => 0,
+        };
+        $classeId = $scope === 'class' ? $scopeId : 0;
         $activeYear = AnneeScolaire::getActiveBySchool($ecoleId);
         if ($name === '' || mb_strlen($name, 'UTF-8') > 100) {
             $_SESSION['frais_errors'] = ['Le nom de l’objet est requis et ne peut dépasser 100 caractères.'];
@@ -233,13 +252,20 @@ class FraisController extends Controller
             $_SESSION['frais_errors'] = ['Aucune année scolaire active n’est configurée pour cette école.'];
             $this->redirect('/frais/articles');
         }
+        if (
+            !in_array($scope, ['class', 'option', 'section', 'school'], true)
+            || !$this->isScopeValidForSchool($ecoleId, $scope, $scopeId)
+        ) {
+            $_SESSION['frais_errors'] = ['La portée sélectionnée ne fait pas partie de votre école.'];
+            $this->redirect('/frais/articles' . ($id > 0 ? '?id=' . $id : ''));
+        }
 
         $fee = null;
         if ($id > 0) {
             $fee = FraisScolaire::findByIdAndSchool($id, $ecoleId);
             if (
                 !$fee
-                || ($fee['scope'] ?? '') !== 'school'
+                || !str_starts_with((string) ($fee['encodage'] ?? ''), 'ART-SCOL-')
                 || (int) ($fee['annee_scolaire_id'] ?? 0) !== (int) $activeYear['id']
             ) {
                 $_SESSION['frais_errors'] = ['Objet scolaire introuvable pour cette école.'];
@@ -249,13 +275,13 @@ class FraisController extends Controller
 
         $school = \App\Models\Ecole::findById($ecoleId);
         $data = [
-            'classe_id' => null,
+            'classe_id' => $classeId > 0 ? $classeId : null,
             'type_frais' => $name,
             'montant_total' => (float) $amount,
             'annee_scolaire_id' => (int) $activeYear['id'],
             'devise' => strtoupper((string) ($school['devise_principale'] ?? 'USD')),
-            'scope' => 'school',
-            'scope_id' => null,
+            'scope' => $scope,
+            'scope_id' => in_array($scope, ['class', 'option', 'section'], true) ? $scopeId : null,
             'ecole_id' => $ecoleId,
             'encodage' => $fee['encodage'] ?? ('ART-SCOL-' . strtoupper(bin2hex(random_bytes(6)))),
         ];

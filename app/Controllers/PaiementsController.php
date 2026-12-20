@@ -13,6 +13,7 @@ use App\Models\Classe;
 use App\Models\User;
 use App\Models\Eleve as EleveModel;
 use App\Models\PaiementAutorisation;
+use App\Services\PaymentParentNotifier;
 
 class PaiementsController extends Controller
 {
@@ -735,9 +736,9 @@ class PaiementsController extends Controller
         // Fetch fees applicable to populate motif picklist
         $fees = [];
         try {
-            $schoolIdForFees = (int) ($user['ecole_id'] ?? 0);
+            $schoolIdForFees = (int) ($eleve['ecole_id'] ?? $user['ecole_id'] ?? 0);
             if ($eleveId > 0) {
-                $allFees = \App\Models\FraisScolaire::getAllBySchool($schoolIdForFees, $this->getSectionScopeForUser($user));
+                $allFees = \App\Models\FraisScolaire::getAllBySchool($schoolIdForFees);
                 $feeDebtsById = [];
                 foreach ($feeDebtDetails as $feeDebt) {
                     $feeDebtsById[(int) ($feeDebt['frais_id'] ?? 0)] = $feeDebt;
@@ -952,9 +953,11 @@ class PaiementsController extends Controller
             exit;
         }
 
+        $studentName = \App\Core\PersonName::format($eleve);
+        $currency = strtoupper(trim((string) ($fee['devise'] ?? 'USD'))) ?: 'USD';
+        $internalSent = false;
+        $internalMessage = '';
         try {
-            $studentName = \App\Core\PersonName::format($eleve);
-            $currency = strtoupper(trim((string) ($fee['devise'] ?? 'USD'))) ?: 'USD';
             $recipientCount = \App\Models\UserMessage::notifyParentForStudent(
                 $eleveId,
                 'paiement',
@@ -963,23 +966,43 @@ class PaiementsController extends Controller
                 'Un paiement de ' . number_format($montant, 2, ',', ' ') . ' ' . $currency
                     . ' a été enregistré pour ' . $studentName . '. Frais : ' . $libelle . '.'
             );
-            $_SESSION['payment_notification_status'] = [
-                'sent' => $recipientCount > 0,
-                'status' => $recipientCount > 0 ? 'success' : 'failed',
-                'message' => $recipientCount > 0
-                    ? 'Un message a été ajouté à la messagerie du parent.'
-                    : 'Aucun compte parent actif n’a été trouvé pour recevoir le message.',
-            ];
+            $internalSent = $recipientCount > 0;
+            $internalMessage = $internalSent
+                ? 'Message interne ajouté à la messagerie du parent.'
+                : 'Aucun compte parent actif n’a été trouvé pour la messagerie interne.';
         } catch (\Throwable $e) {
-            $_SESSION['payment_notification_status'] = [
-                'sent' => false,
-                'status' => 'failed',
-                'reason' => 'in_app_message_error',
-                'message' => 'Le paiement est enregistré, mais le message interne au parent n’a pas pu être créé.',
-                'details' => 'Consultez les journaux du serveur.',
-            ];
             error_log('PaiementsController::store notification failed: ' . $e->getMessage());
+            $internalMessage = 'Le paiement est enregistré, mais le message interne au parent n’a pas pu être créé.';
         }
+
+        try {
+            $smsNotification = (new PaymentParentNotifier())->notifyAfterPayment(
+                $eleveId,
+                (int) $fraisId,
+                $montant,
+                $libelle,
+                $currency
+            );
+        } catch (\Throwable $smsError) {
+            error_log('PaiementsController::store SMS notification failed: ' . $smsError->getMessage());
+            $smsNotification = [
+                'sent' => false,
+                'message' => 'Le SMS au parent n’a pas pu être préparé.',
+                'details' => 'Consultez les journaux du serveur.',
+                'attempts' => [],
+            ];
+        }
+        $smsSent = !empty($smsNotification['sent']);
+        $notificationStatus = $internalSent && $smsSent
+            ? 'success'
+            : (($internalSent || $smsSent) ? 'partial' : 'failed');
+        $_SESSION['payment_notification_status'] = [
+            'sent' => $internalSent || $smsSent,
+            'status' => $notificationStatus,
+            'message' => $internalMessage . ' ' . ($smsNotification['message'] ?? 'Statut du SMS indisponible.'),
+            'details' => $smsNotification['details'] ?? '',
+            'attempts' => $smsNotification['attempts'] ?? [],
+        ];
 
         try {
             $reportSchoolId = (int) ($fee['ecole_id'] ?? $eleve['ecole_id'] ?? $userSchool);

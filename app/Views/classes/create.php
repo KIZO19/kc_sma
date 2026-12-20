@@ -8,7 +8,7 @@ require __DIR__ . '/../partials/app_header.php';
           <div class="row mb-2">
             <div class="col-sm-6">
               <h1><?= $isEditing ? 'Modifier la classe' : 'Nouvelle classe' ?></h1>
-              <p class="text-muted"><?= $isEditing ? 'Mettez à jour les informations de la classe.' : 'Créez une nouvelle classe et associez-la à une section et, si nécessaire, à une option.' ?></p>
+              <p class="text-muted"><?= $isEditing ? 'Mettez à jour les informations de la classe.' : 'Créez une nouvelle classe et associez-la à une section et, au secondaire, à une option.' ?></p>
             </div>
             <div class="col-sm-6">
               <ol class="breadcrumb float-sm-end">
@@ -55,14 +55,14 @@ require __DIR__ . '/../partials/app_header.php';
                       <select id="section_id" name="section_id" class="form-select" required>
                         <option value="">Sélectionnez une section</option>
                         <?php foreach ($sections as $section): ?>
-                          <option value="<?= (int) $section['id'] ?>" <?= ((int) ($oldInput['section_id'] ?? $classe['section_id'] ?? 0) === (int) $section['id']) ? 'selected' : '' ?>>
+                          <option value="<?= (int) $section['id'] ?>" data-is-secondary="<?= mb_strtolower(trim((string) $section['nom_section']), 'UTF-8') === 'secondaire' ? '1' : '0' ?>" <?= ((int) ($oldInput['section_id'] ?? $classe['section_id'] ?? 0) === (int) $section['id']) ? 'selected' : '' ?>>
                             <?= htmlspecialchars($section['nom_section']) ?>
                           </option>
                         <?php endforeach; ?>
                       </select>
                     </div>
                     <div class="mb-3">
-                      <label for="option_id" class="form-label">Option (facultative)</label>
+                      <label id="option_label" for="option_id" class="form-label">Option (facultative)</label>
                       <select id="option_id" name="option_id" class="form-select">
                         <option value="">Aucune option</option>
                         <?php foreach ($options as $option): ?>
@@ -88,10 +88,13 @@ require __DIR__ . '/../partials/app_header.php';
   (() => {
     const sectionSelect = document.getElementById('section_id');
     const optionSelect = document.getElementById('option_id');
-    if (!sectionSelect || !optionSelect) return;
+    const optionLabel = document.getElementById('option_label');
+    if (!sectionSelect || !optionSelect || !optionLabel) return;
 
     const filterOptions = () => {
       const sectionId = sectionSelect.value;
+    const selectedSection = sectionSelect.options[sectionSelect.selectedIndex];
+    const isSecondary = selectedSection && selectedSection.dataset.isSecondary === '1';
       let selectedOptionIsValid = false;
       Array.from(optionSelect.options).forEach((option, index) => {
         if (index === 0) return;
@@ -101,6 +104,9 @@ require __DIR__ . '/../partials/app_header.php';
         if (visible && option.selected) selectedOptionIsValid = true;
       });
       if (!selectedOptionIsValid) optionSelect.value = '';
+      optionSelect.required = Boolean(isSecondary);
+      optionLabel.textContent = isSecondary ? 'Option (obligatoire)' : 'Option (facultative)';
+      optionSelect.options[0].textContent = isSecondary ? 'Sélectionnez une option' : 'Aucune option';
     };
 
     sectionSelect.addEventListener('change', filterOptions);

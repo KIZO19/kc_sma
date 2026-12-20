@@ -368,21 +368,29 @@ STYLE;
                         <span class="registration-section-step">3</span>
                         <div>
                           <h4 id="registration-items-heading">Objets classiques obligatoires</h4>
-                          <p>Les articles sélectionnés par le comptable sont ajoutés automatiquement au compte de l’élève.</p>
+                          <p>Les objets applicables à la section, à l’option et à la classe choisies sont ajoutés automatiquement au compte de l’élève.</p>
                         </div>
                       </div>
                       <?php if (empty($schoolItems)): ?>
                         <div class="alert alert-warning mb-0" role="alert">La fiche des objets classiques n’est pas encore configurée pour l’année active. Le comptable doit la compléter avant toute nouvelle inscription.</div>
                       <?php else: ?>
-                        <div class="table-responsive">
+                        <div id="registration-items-empty" class="alert alert-info mb-0" role="status" hidden>Aucun objet classique n’est configuré pour la portée scolaire sélectionnée.</div>
+                        <div id="registration-items-table" class="table-responsive">
                           <table class="table table-sm align-middle mb-2">
                             <thead><tr><th>Objet obligatoire</th><th class="text-end">Prix</th></tr></thead>
                             <tbody>
                               <?php foreach ($schoolItems as $item): ?>
-                                <tr><td><?= htmlspecialchars($item['type_frais'], ENT_QUOTES, 'UTF-8') ?></td><td class="text-end"><?= number_format((float) $item['montant_total'], 2, ',', ' ') ?> <?= htmlspecialchars($item['devise'] ?? $schoolItemsCurrency, ENT_QUOTES, 'UTF-8') ?></td></tr>
+                                <tr
+                                  data-item-scope="<?= htmlspecialchars($item['scope'] ?? 'school', ENT_QUOTES, 'UTF-8') ?>"
+                                  data-scope-id="<?= (int) ($item['scope_id'] ?? 0) ?>"
+                                  data-amount="<?= htmlspecialchars((string) ($item['montant_total'] ?? 0), ENT_QUOTES, 'UTF-8') ?>"
+                                >
+                                  <td><?= htmlspecialchars($item['type_frais'], ENT_QUOTES, 'UTF-8') ?></td>
+                                  <td class="text-end"><?= number_format((float) $item['montant_total'], 2, ',', ' ') ?> <?= htmlspecialchars($item['devise'] ?? $schoolItemsCurrency, ENT_QUOTES, 'UTF-8') ?></td>
+                                </tr>
                               <?php endforeach; ?>
                             </tbody>
-                            <tfoot><tr class="fw-bold"><td>Total des objets classiques</td><td class="text-end"><?= number_format($schoolItemsTotal, 2, ',', ' ') ?> <?= htmlspecialchars($schoolItemsCurrency, ENT_QUOTES, 'UTF-8') ?></td></tr></tfoot>
+                            <tfoot id="registration-items-total-row"><tr class="fw-bold"><td>Total des objets classiques</td><td id="registration-items-total" class="text-end"><?= number_format($schoolItemsTotal, 2, ',', ' ') ?> <?= htmlspecialchars($schoolItemsCurrency, ENT_QUOTES, 'UTF-8') ?></td></tr></tfoot>
                           </table>
                         </div>
                       <?php endif; ?>
@@ -704,6 +712,39 @@ STYLE;
           const classSelect = document.getElementById('registration-classe-select');
           const classHelp = document.getElementById('registration-class-help');
           if (!sectionSelect || !optionSelect || !optionGroup || !classSelect) return;
+          const itemRows = Array.from(document.querySelectorAll('#registration-items-table tbody tr[data-item-scope]'));
+          const itemsTable = document.getElementById('registration-items-table');
+          const itemsEmpty = document.getElementById('registration-items-empty');
+          const itemsTotalRow = document.getElementById('registration-items-total-row');
+          const itemsTotal = document.getElementById('registration-items-total');
+          const itemsCurrency = <?= json_encode($schoolItemsCurrency, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
+
+          function refreshSchoolItems() {
+            let total = 0;
+            let visibleCount = 0;
+            itemRows.forEach(function (row) {
+              const scope = row.dataset.itemScope;
+              const scopeId = row.dataset.scopeId;
+              const applies = scope === 'school'
+                || (scope === 'section' && sectionSelect.value !== '' && scopeId === sectionSelect.value)
+                || (scope === 'option' && optionSelect.value !== '' && scopeId === optionSelect.value)
+                || (scope === 'class' && classSelect.value !== '' && scopeId === classSelect.value);
+              row.hidden = !applies;
+              if (applies) {
+                total += Number(row.dataset.amount || 0);
+                visibleCount++;
+              }
+            });
+            if (itemsTable) itemsTable.hidden = visibleCount === 0;
+            if (itemsEmpty) itemsEmpty.hidden = visibleCount !== 0;
+            if (itemsTotalRow) itemsTotalRow.hidden = visibleCount === 0;
+            if (itemsTotal) {
+              itemsTotal.textContent = total.toLocaleString('fr-FR', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+              }) + ' ' + itemsCurrency;
+            }
+          }
 
           const options = Array.from(optionSelect.options).slice(1).map((item) => ({
             value: item.value,
@@ -768,10 +809,12 @@ STYLE;
                     : 'Aucune classe sans option n’est disponible dans cette section.')
                   : 'Sélectionnez la classe où l’élève doit être inscrit.';
             }
+            refreshSchoolItems();
           }
 
           sectionSelect.addEventListener('change', function () { refreshOptions(); refreshClasses(); });
           optionSelect.addEventListener('change', refreshClasses);
+          classSelect.addEventListener('change', refreshSchoolItems);
           refreshOptions();
           refreshClasses();
         });

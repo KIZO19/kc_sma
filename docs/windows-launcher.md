@@ -17,3 +17,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows\buil
 ```
 
 Le programme d'installation est genere dans `dist/KC_SMA Setup 1.0.0.exe`. Il contient le petit lanceur Chrome et son icone. La compilation utilise le compilateur C# du .NET Framework.
+
+## Application sans Chrome
+
+Pour compiler `dist/kc_sma.exe`, qui affiche le site KC_SMA dans sa propre fenetre sans lancer Chrome :
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows\build-webview2.ps1
+```
+
+Le programme utilise le runtime Microsoft Edge WebView2, et non Google Chrome. Ce runtime doit etre installe sur le PC. Le fichier EXE integre les bibliotheques WebView2 et fonctionne avec le runtime WebView2 deja installe ; il n'embarque pas le serveur PHP ni la base de donnees. Une connexion Internet et un site fonctionnel a `https://ahdd.ahdd.net` sont necessaires. Le composant natif WebView2 est extrait automatiquement dans le profil Windows de l'utilisateur au premier lancement.

@@ -62,7 +62,7 @@ class InscriptionsController extends Controller
         return implode(', ', $address);
     }
 
-    private function getMandatorySchoolItems(int $schoolId, int $yearId): array
+    private function getMandatorySchoolItems(int $schoolId, int $yearId, ?array $class = null): array
     {
         if ($schoolId <= 0 || $yearId <= 0) {
             return [];
@@ -70,9 +70,27 @@ class InscriptionsController extends Controller
 
         return array_values(array_filter(
             \App\Models\FraisScolaire::getAllBySchool($schoolId),
-            static fn (array $fee): bool => ($fee['scope'] ?? '') === 'school'
-                && (int) ($fee['annee_scolaire_id'] ?? 0) === $yearId
-                && str_starts_with((string) ($fee['encodage'] ?? ''), 'ART-SCOL-')
+            static function (array $fee) use ($yearId, $class): bool {
+                if (
+                    (int) ($fee['annee_scolaire_id'] ?? 0) !== $yearId
+                    || !str_starts_with((string) ($fee['encodage'] ?? ''), 'ART-SCOL-')
+                ) {
+                    return false;
+                }
+                if ($class === null) {
+                    return true;
+                }
+
+                $scopeId = (int) ($fee['scope_id'] ?? 0);
+                return match ($fee['scope'] ?? 'school') {
+                    'class' => $scopeId === (int) ($class['id'] ?? 0)
+                        || (int) ($fee['classe_id'] ?? 0) === (int) ($class['id'] ?? 0),
+                    'option' => $scopeId > 0 && $scopeId === (int) ($class['option_id'] ?? 0),
+                    'section' => $scopeId > 0 && $scopeId === (int) ($class['section_id'] ?? 0),
+                    'school' => true,
+                    default => false,
+                };
+            }
         ));
     }
 
@@ -577,7 +595,10 @@ class InscriptionsController extends Controller
                 $activeYear = AnneeScolaire::getActiveBySchool($ecoleId);
                 if (!$activeYear || empty($activeYear['id'])) {
                     $errors[] = 'Aucune année scolaire active n’est configurée pour cette école.';
-                } elseif ($ecoleId > 0 && empty($this->getMandatorySchoolItems($ecoleId, (int) $activeYear['id']))) {
+                } elseif (
+                    $ecoleId > 0
+                    && empty($this->getMandatorySchoolItems($ecoleId, (int) $activeYear['id'], $selectedClass))
+                ) {
                     $errors[] = 'La fiche des objets classiques obligatoires n’est pas configurée pour l’année active. Contactez le comptable avant de finaliser l’inscription.';
                 }
             }
@@ -696,6 +717,7 @@ class InscriptionsController extends Controller
                     return;
                 }
 
+                $feeSummary = ['fees' => [], 'total' => 0.0];
                 try {
                     if (empty($newStudent['matricule'])) {
                         $school = Ecole::findById($ecoleId);
@@ -738,6 +760,14 @@ class InscriptionsController extends Controller
                             $uploadedBulletinPaths
                         );
                     }
+                    $feeSummary = $this->assignApplicableFees(
+                        $registrationDb,
+                        (int) ($newStudent['id'] ?? 0),
+                        $classeId,
+                        (int) ($activeYear['id'] ?? 0),
+                        (int) ($studentSchoolId > 0 ? $studentSchoolId : $ecoleId),
+                        $user
+                    );
                     $registrationDb->commit();
                 } catch (\PDOException $e) {
                     if ($registrationDb->inTransaction()) {
@@ -768,21 +798,18 @@ class InscriptionsController extends Controller
                     $_SESSION['inscriptions_old'] = $_POST;
                     $this->redirect('/inscriptions/create');
                     return;
+                } catch (\Throwable $e) {
+                    if ($registrationDb->inTransaction()) {
+                        $registrationDb->rollBack();
+                    }
+                    ParcoursScolaire::removeFiles($uploadedBulletinPaths);
+                    error_log('InscriptionsController::create registration error: ' . $e->getMessage());
+                    $_SESSION['inscriptions_errors'] = ['Impossible de finaliser le dossier d’inscription.'];
+                    $_SESSION['inscriptions_old'] = $_POST;
+                    $this->redirect('/inscriptions/create');
+                    return;
                 }
 
-                $feeSummary = ['fees' => [], 'total' => 0.0];
-                try {
-                    $feeSummary = $this->assignApplicableFees(
-                        Database::getConnection(),
-                        (int) ($newStudent['id'] ?? 0),
-                        $classeId,
-                        (int) ($activeYear['id'] ?? 0),
-                        (int) ($studentSchoolId > 0 ? $studentSchoolId : $ecoleId),
-                        $user
-                    );
-                } catch (\Throwable $e) {
-                    error_log('InscriptionsController::assign fees error: ' . $e->getMessage());
-                }
                 $appliedFees = $feeSummary['fees'];
                 $appliedTotal = $feeSummary['total'];
 
@@ -1035,7 +1062,7 @@ class InscriptionsController extends Controller
                 return;
             }
         }
-        if (empty($this->getMandatorySchoolItems($schoolId, (int) $activeYear['id']))) {
+        if (empty($this->getMandatorySchoolItems($schoolId, (int) $activeYear['id'], $class))) {
             $_SESSION['inscriptions_errors'] = ['La fiche des objets classiques obligatoires n’est pas configurée pour l’année active.'];
             $this->redirect('/inscriptions/reenroll?id=' . $studentId);
             return;
@@ -1580,8 +1607,10 @@ class InscriptionsController extends Controller
                         $_SESSION['inscriptions_success'] = 'Cette inscription était déjà validée.';
                     } elseif (Eleve::approve($eleveId)) {
                         $_SESSION['inscriptions_success'] = 'Inscription validée par le personnel autorisé.';
+                        $studentName = \App\Core\PersonName::format($student);
+                        $internalSent = false;
+                        $internalMessage = '';
                         try {
-                            $studentName = \App\Core\PersonName::format($student);
                             $recipientCount = \App\Models\UserMessage::notifyParentForStudent(
                                 $eleveId,
                                 'inscription',
@@ -1589,21 +1618,34 @@ class InscriptionsController extends Controller
                                 'Inscription confirmée pour ' . $studentName,
                                 'L’inscription de ' . $studentName . ' a été confirmée par le secrétariat.'
                             );
-                            $_SESSION['inscriptions_notification'] = [
-                                'status' => $recipientCount > 0 ? 'success' : 'failed',
-                                'message' => $recipientCount > 0
-                                    ? 'Un message de confirmation a été envoyé dans la messagerie du parent.'
-                                    : 'Aucun compte parent actif n’a été trouvé pour recevoir le message.',
-                            ];
+                            $internalSent = $recipientCount > 0;
+                            $internalMessage = $internalSent
+                                ? 'Message interne ajouté à la messagerie du parent.'
+                                : 'Aucun compte parent actif n’a été trouvé pour la messagerie interne.';
                         } catch (\Throwable $e) {
                             error_log('InscriptionsController::approve notification failed: ' . $e->getMessage());
-                            $_SESSION['inscriptions_notification'] = [
+                            $internalMessage = 'L’inscription est validée, mais le message interne au parent n’a pas pu être créé.';
+                        }
+
+                        try {
+                            $smsNotification = (new PaymentParentNotifier())->notifyAfterRegistration($eleveId);
+                        } catch (\Throwable $smsError) {
+                            error_log('InscriptionsController::approve SMS notification failed: ' . $smsError->getMessage());
+                            $smsNotification = [
                                 'sent' => false,
-                                'status' => 'failed',
-                                'message' => 'L’inscription est validée, mais le message interne au parent n’a pas pu être créé.',
+                                'message' => 'Le SMS au parent n’a pas pu être préparé.',
                                 'details' => 'Consultez les journaux du serveur.',
                             ];
                         }
+                        $smsSent = !empty($smsNotification['sent']);
+                        $notificationStatus = $internalSent && $smsSent
+                            ? 'success'
+                            : (($internalSent || $smsSent) ? 'partial' : 'failed');
+                        $_SESSION['inscriptions_notification'] = [
+                            'status' => $notificationStatus,
+                            'message' => $internalMessage . ' ' . ($smsNotification['message'] ?? 'Statut du SMS indisponible.'),
+                            'details' => $smsNotification['details'] ?? '',
+                        ];
                     } else {
                         $_SESSION['inscriptions_errors'] = ['Cette inscription a déjà été validée ou ne peut plus être modifiée.'];
                     }

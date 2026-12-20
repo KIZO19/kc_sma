@@ -42,15 +42,16 @@ class HorairesController extends Controller
 
         $school = Ecole::findById($schoolId);
         $section = Section::findById($sectionId);
-        $resources = SchoolTimetable::getAssignmentResources($schoolId, $sectionId);
+        $resources = SchoolTimetable::getAssignmentResources($schoolId, $sectionId, (int) $year['id']);
         $hourDuration = SchoolTimetable::getHourDuration($schoolId, $sectionId);
+        $moments = SchoolTimetable::getScheduleMoments($schoolId, $sectionId);
         $pdfData = [
             'title' => 'Horaire global des classes',
             'schoolName' => (string) ($school['nom_etablissement'] ?? APP_NAME),
             'sectionName' => (string) ($section['nom_section'] ?? 'Section'),
             'schoolYear' => (string) ($year['annee'] ?? ''),
             'hourDuration' => $hourDuration,
-            'dailySchedule' => SchoolTimetable::getDailySchedule($hourDuration),
+            'dailySchedule' => SchoolTimetable::getDailySchedule($hourDuration, $moments),
             'classes' => $resources['classes'],
             'schedule' => SchoolTimetable::getScheduleForSection(
                 $schoolId,
@@ -99,9 +100,34 @@ class HorairesController extends Controller
 
         $year = AnneeScolaire::getActiveBySchool($schoolId);
         $hourDuration = SchoolTimetable::getHourDuration($schoolId, $sectionId);
+        $fullTimeThreshold = SchoolTimetable::getFullTimeThreshold($schoolId, $sectionId);
+        $moments = SchoolTimetable::getScheduleMoments($schoolId, $sectionId);
+        $dailySchedule = SchoolTimetable::getDailySchedule($hourDuration, $moments);
         $resources = $year
-            ? SchoolTimetable::getAssignmentResources($schoolId, $sectionId)
-            : ['classes' => [], 'teachers' => []];
+            ? SchoolTimetable::getAssignmentResources($schoolId, $sectionId, (int) $year['id'])
+            : ['classes' => [], 'teachers' => [], 'course_teachers' => []];
+        $coursePlanClasses = SchoolTimetable::isSecondarySection($sectionId)
+            ? array_values(array_filter(
+                $resources['classes'],
+                static fn (array $class): bool => !empty($class['section_option_id'])
+            ))
+            : $resources['classes'];
+        $isPrimaryOrMaternalSection = SchoolTimetable::isPrimaryOrMaternalSection($sectionId);
+        $classTitularAssignments = $year && $isPrimaryOrMaternalSection
+            ? SchoolTimetable::getClassTitularAssignments($schoolId, (int) $year['id'], $sectionId)
+            : [];
+        $classTeacherCandidates = [];
+        if ($year && $isPrimaryOrMaternalSection) {
+            foreach ($classTitularAssignments as $classAssignment) {
+                $classAssignmentId = (int) $classAssignment['classe_id'];
+                $classTeacherCandidates[$classAssignmentId] = SchoolTimetable::getAvailableClassTeachers(
+                    $schoolId,
+                    (int) $year['id'],
+                    $sectionId,
+                    $classAssignmentId
+                );
+            }
+        }
         $classIds = array_map(static fn (array $class): int => (int) $class['id'], $resources['classes']);
         $requestedClassId = (int) ($_GET['classe_id'] ?? ($classIds[0] ?? 0));
         $classId = $requestedClassId === 0 || in_array($requestedClassId, $classIds, true)
@@ -160,11 +186,20 @@ class HorairesController extends Controller
             'year' => $year,
             'sectionId' => $sectionId,
             'sectionName' => (string) (Section::findById($sectionId)['nom_section'] ?? 'Section'),
+            'isPrimarySection' => SchoolTimetable::isPrimarySection($sectionId),
+            'isPrimaryOrMaternalSection' => $isPrimaryOrMaternalSection,
             'hourDuration' => $hourDuration,
+            'fullTimeThreshold' => $fullTimeThreshold,
+            'canManageFullTimeThreshold' => ($user['role'] ?? '') === 'DE_école',
             'dailyHours' => SchoolTimetable::getDailyHours(),
-            'dailySchedule' => SchoolTimetable::getDailySchedule($hourDuration),
+            'dailySchedule' => $dailySchedule,
+            'moments' => $moments,
             'classes' => $resources['classes'],
+            'coursePlanClasses' => $coursePlanClasses,
             'teachers' => $resources['teachers'],
+            'courseTeachers' => $resources['course_teachers'],
+            'classTitularAssignments' => $classTitularAssignments,
+            'classTeacherCandidates' => $classTeacherCandidates,
             'assignments' => $assignments,
             'coursePlans' => $coursePlans,
             'editingCoursePlan' => $editingCoursePlan,
@@ -182,6 +217,50 @@ class HorairesController extends Controller
             'error' => $_SESSION['timetable_error'] ?? null,
         ]);
         unset($_SESSION['timetable_success'], $_SESSION['timetable_error']);
+    }
+
+    public function teacherWorkloads(): void
+    {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
+            header('Allow: GET');
+            $this->jsonResponse(['success' => false, 'message' => 'Méthode non autorisée.'], 405);
+        }
+
+        Auth::requireAuth();
+        Auth::requireRoles(self::AUTHORITY_ROLES);
+        $user = Auth::refresh() ?: Auth::user();
+        $schoolId = (int) ($user['ecole_id'] ?? 0);
+        $sectionId = $this->getSectionScopeForUser($user);
+        if ($schoolId <= 0 || $sectionId === null || $sectionId <= 0) {
+            $this->jsonResponse(['success' => false, 'message' => 'Accès refusé à cette section.'], 403);
+        }
+
+        $year = AnneeScolaire::getActiveBySchool($schoolId);
+        $fullTimeThreshold = SchoolTimetable::getFullTimeThreshold($schoolId, $sectionId);
+        $workloads = $year
+            ? SchoolTimetable::getTeacherWorkloads($schoolId, (int) $year['id'], $sectionId)
+            : [];
+
+        $this->jsonResponse([
+            'success' => true,
+            'isPrimarySection' => SchoolTimetable::isPrimarySection($sectionId),
+            'fullTimeThreshold' => $fullTimeThreshold,
+            'days' => self::DAYS,
+            'csrfToken' => (string) ($_SESSION['timetable_csrf'] ?? ''),
+            'emptyMessage' => $year
+                ? 'Aucune affectation d’enseignant dans cette section.'
+                : 'Aucune année scolaire active n’est configurée.',
+            'workloads' => array_map(
+                static fn (array $workload): array => [
+                    'agentId' => (int) $workload['agent_id'],
+                    'name' => \App\Core\PersonName::format($workload),
+                    'volume' => (int) $workload['volume_total'],
+                    'index' => (int) $workload['indice'],
+                    'dayOff' => (int) ($workload['jour_libre'] ?? 0),
+                ],
+                $workloads
+            ),
+        ]);
     }
 
     public function saveAssignment(): void
@@ -295,6 +374,36 @@ class HorairesController extends Controller
         $this->redirect('/horaires');
     }
 
+    public function saveClassTitular(): void
+    {
+        $context = $this->postContext();
+        if (!$context) {
+            return;
+        }
+        try {
+            if (!$context['year']) {
+                throw new \RuntimeException('Aucune année scolaire active n’est configurée.');
+            }
+            $assistantValue = trim((string) ($_POST['assistant_id'] ?? ''));
+            if ($assistantValue !== '' && !ctype_digit($assistantValue)) {
+                throw new \InvalidArgumentException('L’assistant sélectionné est invalide.');
+            }
+            SchoolTimetable::saveClassTitular(
+                $context['schoolId'],
+                (int) $context['year']['id'],
+                $context['sectionId'],
+                (int) ($_POST['classe_id'] ?? 0),
+                (int) ($_POST['enseignant_id'] ?? 0),
+                $assistantValue === '' ? null : (int) $assistantValue
+            );
+            $_SESSION['timetable_success'] = 'L’enseignant titulaire et son assistant facultatif ont été enregistrés pour cette classe.';
+        } catch (\Throwable $exception) {
+            $_SESSION['timetable_error'] = $exception->getMessage();
+        }
+
+        $this->redirect('/horaires');
+    }
+
     public function saveDuration(): void
     {
         $context = $this->postContext();
@@ -308,6 +417,53 @@ class HorairesController extends Controller
                 (int) ($_POST['duree_heure_minutes'] ?? 0)
             );
             $_SESSION['timetable_success'] = 'La durée d’une heure a été enregistrée pour votre section.';
+        } catch (\Throwable $exception) {
+            $_SESSION['timetable_error'] = $exception->getMessage();
+        }
+
+        $this->redirect('/horaires');
+    }
+
+    public function saveFullTimeThreshold(): void
+    {
+        Auth::requireAuth();
+        Auth::requireRoles(['DE_école']);
+        $context = $this->postContext();
+        if (!$context) {
+            return;
+        }
+
+        try {
+            SchoolTimetable::setFullTimeThreshold(
+                $context['schoolId'],
+                $context['sectionId'],
+                (int) ($_POST['seuil_temps_plein'] ?? 0)
+            );
+            $_SESSION['timetable_success'] = 'Le seuil de temps plein a été enregistré pour votre section.';
+        } catch (\Throwable $exception) {
+            $_SESSION['timetable_error'] = $exception->getMessage();
+        }
+
+        $this->redirect('/horaires');
+    }
+
+    public function saveMoments(): void
+    {
+        $context = $this->postContext();
+        if (!$context) {
+            return;
+        }
+        try {
+            $moments = $_POST['moments'] ?? [];
+            if (!\is_array($moments)) {
+                throw new \InvalidArgumentException('La liste des moments de l’horaire est invalide.');
+            }
+            SchoolTimetable::setScheduleMoments(
+                $context['schoolId'],
+                $context['sectionId'],
+                $moments
+            );
+            $_SESSION['timetable_success'] = 'Les moments de l’horaire ont été enregistrés pour votre section.';
         } catch (\Throwable $exception) {
             $_SESSION['timetable_error'] = $exception->getMessage();
         }

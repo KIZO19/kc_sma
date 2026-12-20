@@ -1,7 +1,22 @@
 <?php
 $escape = static fn ($value): string => htmlspecialchars((string) ($value ?? ''), ENT_QUOTES, 'UTF-8');
 $guides = $guides ?? [];
-$moduleCount = count($modules ?? []);
+$roleGuides = $roleGuides ?? [];
+$isComprehensiveManual = !empty($isComprehensiveManual);
+if (!$isComprehensiveManual) {
+    $roleGuides = [[
+        'roleLabel' => $roleLabel ?? '',
+        'roleAccessSummary' => $roleAccessSummary ?? '',
+        'modules' => $modules ?? [],
+    ]];
+}
+$moduleCount = $isComprehensiveManual
+    ? array_sum(array_map(
+        static fn (array $roleGuide): int => count($roleGuide['modules'] ?? []),
+        $roleGuides
+    ))
+    : count($modules ?? []);
+$documentAudience = $isComprehensiveManual ? 'Tous les rôles' : (string) ($roleLabel ?? '');
 ?>
 <?php
 $pageStyles = <<<'STYLE'
@@ -40,6 +55,10 @@ $pageStyles = <<<'STYLE'
   .manual-module { padding: 1rem; border: 1px solid #e1e7ef; border-radius: .75rem; margin-top: .65rem; break-inside: avoid; }
   .manual-module h3 { margin: 0; font-size: 1rem; font-weight: 750; }
   .manual-module p { margin: .35rem 0; color: #526074; }
+  .manual-role-guide { margin-top: 1.2rem; }
+  .manual-role-heading { padding: .8rem 1rem; border-radius: .65rem; background: #edf4f8; break-after: avoid-page; }
+  .manual-role-heading h3 { margin: 0; color: #174e71; font-size: 1.1rem; font-weight: 750; }
+  .manual-role-heading p { margin: .35rem 0 0; color: #526074; }
   .manual-route { display: block; padding: .4rem .55rem; overflow-wrap: anywhere; border-radius: .35rem; background: #f0f4f8; color: #174e71; font-family: Consolas, monospace; font-size: .75rem; }
   .manual-tip { padding: .8rem 1rem; border-left: 4px solid #16877e; background: #eef9f7; border-radius: .4rem; }
   .manual-access { padding: 1rem; border: 1px solid #b8dcd7; border-radius: .7rem; background: #f0faf8; }
@@ -129,7 +148,7 @@ require __DIR__ . '/../partials/app_header.php';
   <div class="manual-toolbar">
     <a class="btn btn-outline-secondary" href="<?= $escape($routeBaseUrl) ?>/dashboard">Retour à l’accueil</a>
     <button class="btn btn-success" type="button" onclick="window.print()">
-      <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>Générer le PDF
+      <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i><?= $isComprehensiveManual ? 'Générer le PDF complet' : 'Générer le PDF' ?>
     </button>
   </div>
 
@@ -143,29 +162,37 @@ require __DIR__ . '/../partials/app_header.php';
     </div>
     <div class="small text-uppercase fw-bold mb-2">Plateforme de gestion scolaire KC_SMA</div>
     <h1>Manuel d’utilisation</h1>
-    <p>Procédures essentielles et espaces accessibles selon le rôle de l’utilisateur.</p>
+    <p><?= $isComprehensiveManual
+        ? 'Guide général de la plateforme et procédures détaillées pour chaque rôle utilisateur.'
+        : 'Procédures essentielles et espaces accessibles selon le rôle de l’utilisateur.' ?></p>
     <div class="manual-meta">
-      <span><?= $escape($roleLabel) ?></span>
-      <span><?= $moduleCount ?> espace(s) accessible(s)</span>
+      <span><?= $escape($documentAudience) ?></span>
+      <span><?= $moduleCount ?> <?= $isComprehensiveManual ? 'module(s) décrit(s)' : 'espace(s) accessible(s)' ?></span>
     </div>
     <div class="manual-cover-document">
       <div><strong>Référence :</strong> <?= $escape($documentReference) ?></div>
       <div><strong>Version :</strong> 1.0</div>
       <div><strong>Date d’édition :</strong> <?= $escape($generatedAt) ?></div>
-      <div><strong>Diffusion :</strong> Utilisateurs autorisés de l’établissement</div>
+      <div><strong>Diffusion :</strong> <?= $isComprehensiveManual ? 'Guide de référence KC_SMA' : 'Utilisateurs autorisés de l’établissement' ?></div>
     </div>
   </section>
 
   <section class="manual-section">
-    <h2>Périmètre de votre accès</h2>
+    <h2><?= $isComprehensiveManual ? 'Périmètre du manuel' : 'Périmètre de votre accès' ?></h2>
     <div class="manual-access">
-      <strong>Profil : <?= $escape($roleLabel) ?></strong>
-      <?= $escape($roleAccessSummary) ?>
+      <strong><?= $isComprehensiveManual ? 'Guide complet des profils KC_SMA' : 'Profil : ' . $escape($roleLabel) ?></strong>
+      <?= $isComprehensiveManual
+          ? 'Ce document présente les fonctions générales de KC_SMA, puis les espaces et procédures propres à chaque rôle.'
+          : $escape($roleAccessSummary) ?>
     </div>
     <p class="manual-section-intro mt-3 mb-0">
-      Ce guide n’affiche que les espaces associés à votre profil et à vos autorisations actives.
+      <?= $isComprehensiveManual
+          ? 'Les autorisations effectives peuvent varier selon l’école, la section, l’année scolaire et les réglages actifs.'
+          : 'Ce guide n’affiche que les espaces associés à votre profil et à vos autorisations actives.' ?>
       Les boutons proposés dans un espace peuvent varier selon le dossier, la section et l’année scolaire.
-      Si un espace attendu n’apparaît pas, contactez l’administrateur de l’établissement.
+      <?= $isComprehensiveManual
+          ? 'Les rôles présentés ne disposent pas tous des mêmes droits.'
+          : 'Si un espace attendu n’apparaît pas, contactez l’administrateur de l’établissement.' ?>
     </p>
   </section>
 
@@ -240,7 +267,7 @@ require __DIR__ . '/../partials/app_header.php';
         <div class="manual-screen-link">Profil</div>
       </div>
       <div class="manual-screen-main">
-        <div class="manual-screen-top"><span><?= $escape($schoolName) ?></span><span><?= $escape($roleLabel) ?>　◉　🔔</span></div>
+        <div class="manual-screen-top"><span><?= $escape($schoolName) ?></span><span><?= $escape($documentAudience) ?>　◉　🔔</span></div>
         <div class="manual-screen-title">Tableau de bord</div>
         <div class="manual-screen-cards">
           <div class="manual-screen-card"><strong>01</strong>Indicateurs utiles</div>
@@ -258,29 +285,41 @@ require __DIR__ . '/../partials/app_header.php';
   </section>
 
   <section class="manual-section">
-    <h2>Vos fonctionnalités et leurs procédures</h2>
+    <h2><?= $isComprehensiveManual ? 'Fonctionnalités et procédures par rôle' : 'Vos fonctionnalités et leurs procédures' ?></h2>
     <p class="manual-section-intro">Choisissez l’espace dans le menu, recherchez le dossier concerné, vérifiez les informations, puis utilisez l’action affichée. Ne confirmez pas une opération si un renseignement est incertain.</p>
-    <?php foreach (($modules ?? []) as $module): ?>
-      <?php
-        $path = (string) ($module['path'] ?? '/dashboard');
-        $guide = $guides[$path] ?? [
-            'purpose' => 'Accéder aux informations et actions prévues pour cet espace.',
-            'steps' => 'Ouvrez le module, choisissez l’élément concerné, suivez les consignes affichées puis vérifiez le résultat.',
-        ];
-        $guideSteps = is_array($guide['steps'] ?? null)
-            ? $guide['steps']
-            : [(string) ($guide['steps'] ?? '')];
-      ?>
-      <article class="manual-module">
-        <h3><?= $escape($module['name'] ?? 'Module') ?></h3>
-        <p><?= $escape($guide['purpose']) ?></p>
-        <span class="manual-route"><?= $escape($routeBaseUrl . $path) ?></span>
-        <ol class="manual-list">
-          <?php foreach ($guideSteps as $step): ?>
-            <li><?= $escape($step) ?></li>
-          <?php endforeach; ?>
-        </ol>
-      </article>
+    <?php foreach ($roleGuides as $roleGuide): ?>
+        <?php if ($isComprehensiveManual): ?>
+          <div class="manual-role-guide">
+          <div class="manual-role-heading">
+            <h3><?= $escape($roleGuide['roleLabel'] ?? 'Rôle') ?></h3>
+            <p><?= $escape($roleGuide['roleAccessSummary'] ?? '') ?></p>
+          </div>
+        <?php endif; ?>
+        <?php foreach (($roleGuide['modules'] ?? []) as $module): ?>
+        <?php
+          $path = (string) ($module['path'] ?? '/dashboard');
+          $guide = $guides[$path] ?? [
+              'purpose' => 'Accéder aux informations et actions prévues pour cet espace.',
+              'steps' => 'Ouvrez le module, choisissez l’élément concerné, suivez les consignes affichées puis vérifiez le résultat.',
+          ];
+          $guideSteps = is_array($guide['steps'] ?? null)
+              ? $guide['steps']
+              : [(string) ($guide['steps'] ?? '')];
+        ?>
+        <article class="manual-module">
+          <h3><?= $escape($module['name'] ?? 'Module') ?></h3>
+          <p><?= $escape($guide['purpose']) ?></p>
+          <span class="manual-route"><?= $escape($routeBaseUrl . $path) ?></span>
+          <ol class="manual-list">
+            <?php foreach ($guideSteps as $step): ?>
+              <li><?= $escape($step) ?></li>
+            <?php endforeach; ?>
+          </ol>
+        </article>
+      <?php endforeach; ?>
+        <?php if ($isComprehensiveManual): ?>
+          </div>
+        <?php endif; ?>
     <?php endforeach; ?>
   </section>
 
@@ -291,7 +330,7 @@ require __DIR__ . '/../partials/app_header.php';
       <li>Vérifiez l’élève, la classe, l’année et les montants avant de confirmer une opération.</li>
       <li>Les menus et données peuvent différer selon l’école, la section, l’année active et les autorisations.</li>
       <li>En cas de doute, n’enregistrez pas une action financière ou administrative avant d’avoir vérifié le dossier.</li>
-      <li>Pour enregistrer ce manuel en PDF, cliquez sur « Générer le PDF », puis choisissez « Enregistrer au format PDF » dans la fenêtre d’impression.</li>
+      <li>Pour enregistrer ce manuel en PDF, cliquez sur « <?= $isComprehensiveManual ? 'Générer le PDF complet' : 'Générer le PDF' ?> », puis choisissez « Enregistrer au format PDF » dans la fenêtre d’impression.</li>
     </ul>
   </section>
 </main>

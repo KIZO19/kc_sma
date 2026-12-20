@@ -7,11 +7,18 @@ foreach (($schedule ?? []) as $slot) {
   $slotsByDay[(int) $slot['jour_id']][(int) $slot['periode']] = $slot;
 }
 foreach (($hourDurations ?? []) as $sectionId => $duration) {
-  $dailySchedules[(int) $sectionId] = \App\Models\SchoolTimetable::getDailySchedule((int) $duration);
+  $dailySchedules[(int) $sectionId] = \App\Models\SchoolTimetable::getDailySchedule(
+    (int) $duration,
+    $hourMoments[(int) $sectionId] ?? []
+  );
 }
 $studentDailySchedule = !empty($isStudent) && !empty($classSectionId)
   ? ($dailySchedules[(int) $classSectionId] ?? null)
   : null;
+$displayDailySchedule = $studentDailySchedule;
+if ($displayDailySchedule === null && $dailySchedules) {
+  $displayDailySchedule = reset($dailySchedules);
+}
 ?>
 <section class="content-header">
   <div class="container-fluid">
@@ -42,15 +49,17 @@ $studentDailySchedule = !empty($isStudent) && !empty($classSectionId)
                 </th><?php endforeach; ?></tr>
               </thead>
               <tbody>
-                <?php for ($period = 1; $period <= 7; $period++): ?>
-                    <?php if (!empty($studentDailySchedule) && (int) ($studentDailySchedule['recess_after_hour'] ?? 0) === $period): ?>
-                      <tr class="table-warning"><th colspan="7">Récréation · <?= $formatTime((int) $studentDailySchedule['recess_start']) ?>–<?= $formatTime((int) $studentDailySchedule['recess_end']) ?></th></tr>
+                <?php foreach (($displayDailySchedule['timeline'] ?? []) as $timelineItem): ?>
+                    <?php if ($timelineItem['type'] === 'moment'): ?>
+                      <tr class="table-warning"><th colspan="<?= count($days) + 1 ?>"><?= htmlspecialchars((string) $timelineItem['nom'], ENT_QUOTES, 'UTF-8') ?> · <?= $formatTime((int) $timelineItem['start']) ?>–<?= $formatTime((int) $timelineItem['end']) ?></th></tr>
+                      <?php continue; ?>
                     <?php endif; ?>
+                    <?php $period = (int) $timelineItem['hour']; ?>
                     <tr>
                       <th class="text-nowrap">
                         <?= $period ?>
-                        <?php if (!empty($studentDailySchedule)): ?>
-                          <?php $time = $studentDailySchedule['hours'][$period]; ?>
+                        <?php if (!empty($displayDailySchedule)): ?>
+                          <?php $time = $displayDailySchedule['hours'][$period]; ?>
                           <br><small class="text-muted"><?= $formatTime((int) $time['start']) ?>–<?= $formatTime((int) $time['end']) ?></small>
                         <?php endif; ?>
                       </th>
@@ -74,7 +83,7 @@ $studentDailySchedule = !empty($isStudent) && !empty($classSectionId)
                       </td>
                     <?php endforeach; ?>
                   </tr>
-                <?php endfor; ?>
+                <?php endforeach; ?>
               </tbody>
             </table>
           </div>

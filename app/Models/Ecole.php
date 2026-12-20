@@ -493,6 +493,65 @@ class Ecole
         }
     }
 
+    public static function generateUniqueMatricule(): string
+    {
+        $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        $length = strlen($chars);
+
+        for ($attempt = 0; $attempt < 20; $attempt++) {
+            $matricule = '';
+            for ($i = 0; $i < 5; $i++) {
+                $matricule .= $chars[random_int(0, $length - 1)];
+            }
+
+            if (!self::findByMatricule($matricule)) {
+                return $matricule;
+            }
+        }
+
+        return 'SCH' . substr(bin2hex(random_bytes(2)), 0, 3);
+    }
+
+    public static function identifierExists(string $identifier): bool
+    {
+        $stmt = Database::getConnection()->prepare(
+            'SELECT 1 FROM ecoles
+             WHERE identifiant = :identifier OR email_officiel = :email
+             LIMIT 1'
+        );
+        $stmt->execute([
+            ':identifier' => trim($identifier),
+            ':email' => trim($identifier),
+        ]);
+
+        return (bool) $stmt->fetchColumn();
+    }
+
+    public static function getMissingPrimaryAccountRoles(int $ecoleId): array
+    {
+        $stmt = Database::getConnection()->prepare(
+            "SELECT DISTINCT role FROM utilisateurs
+             WHERE ecole_id = :ecole_id
+               AND statut = 'Actif'
+               AND role IN ('promoteur_école', 'promoteur_ecole', 'ecole_admin')"
+        );
+        $stmt->execute([':ecole_id' => $ecoleId]);
+        $roles = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        $hasPromoter = in_array('promoteur_école', $roles, true)
+            || in_array('promoteur_ecole', $roles, true);
+        $hasAdmin = in_array('ecole_admin', $roles, true);
+        $missing = [];
+
+        if (!$hasPromoter) {
+            $missing[] = 'Promoteur';
+        }
+        if (!$hasAdmin) {
+            $missing[] = 'Administrateur de l’école';
+        }
+
+        return $missing;
+    }
+
     public static function countBySystemStatus(string $status): int
     {
         try {
@@ -616,6 +675,10 @@ class Ecole
     public static function updateSystemStatus(int $id, string $status): bool
     {
         try {
+            if ($status === 'Actif' && self::getMissingPrimaryAccountRoles($id) !== []) {
+                return false;
+            }
+
             $db = Database::getConnection();
             $stmt = $db->prepare('UPDATE ecoles SET statut_systeme = :status WHERE id = :id');
             return $stmt->execute([':status' => $status, ':id' => $id]);
@@ -710,6 +773,13 @@ class Ecole
     public static function update(int $id, array $data): bool
     {
         try {
+            if (
+                ($data['statut_systeme'] ?? null) === 'Actif'
+                && self::getMissingPrimaryAccountRoles($id) !== []
+            ) {
+                return false;
+            }
+
             $db = Database::getConnection();
             $fields = [];
             $params = [':id' => $id];

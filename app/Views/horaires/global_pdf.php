@@ -68,11 +68,11 @@ $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QU
     <tbody>
       <?php foreach ($dayNames as $dayId => $day): ?>
         <?php foreach (($dailySchedule['timeline'] ?? []) as $timelineItem): ?>
-          <?php if (($timelineItem['type'] ?? '') === 'recess'): ?>
+          <?php if (($timelineItem['type'] ?? '') === 'moment'): ?>
             <tr class="recess">
               <th><?= $escape($day) ?></th>
               <th><?= $formatTime((int) $timelineItem['start']) ?>–<?= $formatTime((int) $timelineItem['end']) ?></th>
-              <td colspan="<?= max(1, count($classes)) ?>">Récréation</td>
+              <td colspan="<?= max(1, count($classes)) ?>"><?= $escape($timelineItem['nom'] ?? '') ?></td>
             </tr>
             <?php continue; ?>
           <?php endif; ?>

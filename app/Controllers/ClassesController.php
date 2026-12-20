@@ -369,7 +369,8 @@ class ClassesController extends Controller
         } elseif (mb_strlen($nomClasse, 'UTF-8') > 100) {
             $errors[] = 'Le nom de la classe ne peut pas dépasser 100 caractères.';
         }
-        if ($sectionId <= 0 || !Section::findById($sectionId)) {
+        $section = $sectionId > 0 ? Section::findById($sectionId) : null;
+        if (!$section) {
             $errors[] = 'La section sélectionnée est invalide.';
         } elseif (!$this->isAllowedClassLevel($nomClasse, $sectionId)) {
             $errors[] = 'Le niveau doit respecter la section : maternelle 1 à 3, primaire 1 à 6, secondaire 7e, 8e ou 1e à 4e.';
@@ -379,6 +380,11 @@ class ClassesController extends Controller
         }
         if (!in_array($role, self::PRIMARY_ROLES, true) && $sectionId !== 1 && $sectionId !== 2) {
             $errors[] = 'Vous n’êtes pas autorisé à créer une classe hors primaire ou maternelle.';
+        }
+        $isSecondary = $section !== null
+            && mb_strtolower(trim((string) $section['nom_section']), 'UTF-8') === 'secondaire';
+        if ($isSecondary && $optionId <= 0) {
+            $errors[] = 'Toute classe du secondaire doit être rattachée à une option.';
         }
         if ($optionId > 0) {
             $option = $ecoleId > 0 ? Option::findByIdForSchool($optionId, $ecoleId) : null;

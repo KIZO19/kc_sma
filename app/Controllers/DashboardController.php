@@ -700,7 +700,7 @@ class DashboardController extends Controller
             }
         }
 
-        $palette = ['#0d6efd', '#0b5ed7', '#0a58ca', '#3d8bfd', '#6ea8fe', '#084298', '#052c65'];
+        $palette = ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ab'];
         $datasets = [];
         foreach ($sections as $index => $section) {
             $sectionId = (int) $section['id'];
@@ -713,6 +713,9 @@ class DashboardController extends Controller
                 'data' => $values,
                 'borderColor' => $palette[$index % count($palette)],
                 'backgroundColor' => $palette[$index % count($palette)],
+                'borderWidth' => 2,
+                'pointRadius' => 3,
+                'pointHoverRadius' => 6,
                 'tension' => 0.3,
                 'fill' => false,
             ];

@@ -60,7 +60,7 @@
   <link rel="stylesheet" href="<?= BASE_URL ?>/assets/ai-chat.css">
   <?php endif; ?>
   <?= $pageStyles ?? '' ?>
-  <link rel="stylesheet" href="<?= BASE_URL ?>/assets/responsive.css">
+  <link rel="stylesheet" href="<?= BASE_URL ?>/assets/responsive.css?v=ux-20261129">
   <style>
     :root {
       color-scheme: light;
@@ -329,7 +329,7 @@ if (!empty($schoolContext['logo_url'])) {
 <nav class="app-header navbar navbar-expand bg-body"
        data-notifications-endpoint="<?= BASE_URL ?>/notifications/poll"
        data-notifications-base-url="<?= BASE_URL ?>"
-       data-notifications-interval="<?= ($user['role'] ?? '') === 'comptable_école' ? '2000' : '5000' ?>"
+       data-notifications-interval="<?= ($user['role'] ?? '') === 'super_admin' ? '5000' : '15000' ?>"
        data-notifications-icon="<?= BASE_URL ?>/assets/icons/kc-sma-192.png"
        data-push-vapid-public-key="<?= htmlspecialchars(PUSH_VAPID_PUBLIC_KEY, ENT_QUOTES, 'UTF-8') ?>"
        data-push-csrf-token="<?= htmlspecialchars((string) ($_SESSION['push_notifications_csrf'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
@@ -338,7 +338,7 @@ if (!empty($schoolContext['logo_url'])) {
         <ul class="navbar-nav">
           <?php if ($showSidebar): ?>
           <li class="nav-item">
-            <button class="nav-link border-0 bg-transparent" data-sidebar-toggle type="button" aria-label="Ouvrir ou fermer le menu" aria-expanded="false">
+            <button class="nav-link border-0 bg-transparent" data-sidebar-toggle type="button" aria-label="Ouvrir ou fermer le menu" aria-expanded="false" aria-controls="appSidebar">
               <i class="bi bi-list" aria-hidden="true"></i>
             </button>
           </li>
@@ -398,18 +398,20 @@ if (!empty($schoolContext['logo_url'])) {
                     </ul>
                   </li>
           <li class="nav-item">
-            <a class="nav-link" id="navbarSearchToggle" href="#" role="button"><i class="bi bi-search"></i></a>
+            <button class="nav-link border-0 bg-transparent" id="navbarSearchToggle" type="button" aria-label="Ouvrir la recherche" aria-expanded="false" aria-controls="navbarSearchForm">
+              <i class="bi bi-search" aria-hidden="true"></i>
+            </button>
           </li>
           <li class="nav-item navbar-search d-none" id="navbarSearchForm">
             <form class="d-flex" role="search" id="globalSearchForm">
               <input class="form-control form-control-navbar me-2" type="search" name="q" id="globalSearchInput" placeholder="Recherche" aria-label="Recherche">
-              <button class="btn btn-navbar" type="submit"><i class="bi bi-search"></i></button>
-              <button class="btn btn-navbar" type="button" id="navbarSearchClose"><i class="bi bi-x-lg"></i></button>
+              <button class="btn btn-navbar" type="submit" aria-label="Lancer la recherche"><i class="bi bi-search" aria-hidden="true"></i></button>
+              <button class="btn btn-navbar" type="button" id="navbarSearchClose" aria-label="Fermer la recherche"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
             </form>
           </li>
           <li class="nav-item dropdown">
-            <a class="nav-link" data-bs-toggle="dropdown" href="#" role="button" id="themeModeToggle">
-              <i class="bi bi-moon-stars" id="themeModeIcon"></i>
+            <a class="nav-link" data-bs-toggle="dropdown" href="#" role="button" id="themeModeToggle" aria-label="Choisir le thème">
+              <i class="bi bi-moon-stars" id="themeModeIcon" aria-hidden="true"></i>
             </a>
             <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="themeModeToggle">
               <li><button class="dropdown-item" type="button" data-theme-mode="light"><i class="bi bi-sun me-2"></i>Light</button></li>
@@ -514,8 +516,8 @@ if (!empty($schoolContext['logo_url'])) {
             </div>
           </li>
           <li class="nav-item dropdown">
-            <a class="nav-link" data-bs-toggle="dropdown" href="#">
-              <i class="bi bi-bell-fill"></i>
+            <a class="nav-link" data-bs-toggle="dropdown" href="#" aria-label="Notifications d’événements">
+              <i class="bi bi-bell-fill" aria-hidden="true"></i>
               <span id="eventsNotificationBadge" class="navbar-badge badge text-bg-warning"<?= !empty($eventNotificationsCount) ? '' : ' hidden' ?>><?= (int) ($eventNotificationsCount ?? 0) ?></span>
             </a>
             <div id="eventsNotificationMenu" class="dropdown-menu dropdown-menu-lg dropdown-menu-end p-2">
@@ -544,7 +546,7 @@ if (!empty($schoolContext['logo_url'])) {
     <div id="liveNotificationToasts" class="live-notification-toasts" aria-live="polite" aria-atomic="false"></div>
 
     <?php if ($showSidebar): ?>
-    <aside class="app-sidebar">
+    <aside class="app-sidebar" id="appSidebar">
       <div class="school-context-card p-3 mb-3">
         <a href="<?= BASE_URL ?>/dashboard" class="brand-link d-flex align-items-center text-decoration-none p-0">
           <img src="<?= htmlspecialchars($brandLogo) ?>" alt="Logo <?= htmlspecialchars($brandName) ?>" class="me-2 rounded-circle" style="width:36px;height:36px;object-fit:cover;">
@@ -570,10 +572,10 @@ if (!empty($schoolContext['logo_url'])) {
 
         <div class="mb-3">
           <div class="input-group">
-            <input id="sidebarSearchInput" class="form-control form-control-sidebar" type="search" placeholder="Recherche" aria-label="Search">
-            <button id="sidebarSearchButton" class="btn btn-outline-light" type="button"><i class="bi bi-search"></i></button>
+            <input id="sidebarSearchInput" class="form-control form-control-sidebar" type="search" placeholder="Rechercher un module" aria-label="Rechercher un module">
+            <button id="sidebarSearchButton" class="btn btn-outline-light" type="button" aria-label="Lancer la recherche dans les modules"><i class="bi bi-search" aria-hidden="true"></i></button>
           </div>
-          <div id="sidebarSearchEmptyState" class="text-muted small mt-2 d-none">Aucun élément trouvé.</div>
+          <div id="sidebarSearchEmptyState" class="text-muted small mt-2 d-none" role="status" aria-live="polite">Aucun élément trouvé.</div>
         </div>
 
         <nav class="mt-2">

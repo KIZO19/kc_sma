@@ -40,6 +40,29 @@ $pageStyles = <<<'CSS'
     background: transparent;
     border-bottom: 1px solid rgba(20, 45, 70, .08);
   }
+  .accounting-dashboard .chart-insight {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem 1.25rem;
+    padding: .85rem 1rem;
+    border: 1px solid rgba(20, 45, 70, .1);
+    border-radius: .75rem;
+    background: #f8fafc;
+  }
+  .accounting-dashboard .chart-insight-value {
+    display: block;
+    color: #174a73;
+    font-size: 1.2rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  [data-theme="dark"] .accounting-dashboard .chart-insight {
+    border-color: rgba(255,255,255,.14);
+    background: rgba(255,255,255,.04);
+  }
+  [data-theme="dark"] .accounting-dashboard .chart-insight-value { color: #b8e3f4; }
   .accounting-dashboard .accounting-action {
     display: flex;
     align-items: center;
@@ -613,7 +636,7 @@ require __DIR__ . '/../partials/app_header.php';
             };
             $preferredPaths = match ($role ?? '') {
                 'ecole_admin' => ['/ecoles', '/agents', '/inscriptions', '/eleves', '/paiements', '/rapports', '/paiements/gestionAutorisations'],
-                'DE_école' => ['/presences', '/evaluations', '/notes', '/bulletins', '/horaires', '/classes', '/eleves', '/inscriptions'],
+                'DE_école' => ['/enseignants', '/presences', '/horaires', '/bulletins', '/evaluations', '/notes', '/classes', '/eleves', '/inscriptions'],
                 'promoteur_école' => ['/ecoles', '/utilisateurs', '/agents', '/ecoles/settings', '/paiements', '/rapports', '/statistiques', '/inscriptions', '/classes', '/eleves', '/derogations', '/notes', '/bulletins'],
                 'DD_école', 'DA_école' => ['/inscriptions', '/utilisateurs', '/classes', '/eleves', '/derogations', '/notes', '/bulletins', '/rapports'],
                 'sec_école' => ['/inscriptions', '/parents', '/eleves', '/communiques', '/presences', '/rapports'],
@@ -863,6 +886,13 @@ require __DIR__ . '/../partials/app_header.php';
                   <div class="card-body">
                     <?php if (!empty($dashboardData['chart']['datasets'])): ?>
                       <canvas id="dashboardChart" height="115" aria-label="Évolution des paiements par section" role="img"></canvas>
+                      <div class="chart-insight mt-3" aria-live="polite">
+                        <div>
+                          <span id="paymentChartScope" class="small text-muted">Total pour toutes les sections</span>
+                          <strong id="paymentChartTotal" class="chart-insight-value"></strong>
+                        </div>
+                        <span class="small text-muted">Chaque point ou barre représente les paiements encaissés sur une journée. Survolez une donnée pour voir son montant exact.</span>
+                      </div>
                     <?php else: ?>
                       <div class="text-center text-muted py-5">
                         <i class="bi bi-bar-chart-line fs-2 d-block mb-2"></i>
@@ -1073,7 +1103,7 @@ require __DIR__ . '/../partials/app_header.php';
               <div class="card-header d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2">
                 <div>
                   <h2 class="h6 fw-bold mb-1">Dettes restantes par section</h2>
-                  <span class="small text-muted">Comparer les soldes dans une même devise</span>
+                  <span class="small text-muted">Une barre par section; choisissez une devise pour comparer les soldes</span>
                 </div>
                 <?php if (!empty($dashboardData['accounting']['debtBySectionChart']['datasets'])): ?>
                   <div class="d-flex flex-wrap align-items-center gap-2">
@@ -1094,6 +1124,13 @@ require __DIR__ . '/../partials/app_header.php';
                 <?php if (!empty($dashboardData['accounting']['debtBySectionChart']['datasets'])): ?>
                   <div style="position: relative; height: 290px;">
                     <canvas id="debtSectionChart" aria-label="Dettes restantes par section et devise" role="img"></canvas>
+                  </div>
+                  <div class="chart-insight mt-3" aria-live="polite">
+                    <div>
+                      <span id="debtChartScope" class="small text-muted">Dette totale dans la devise sélectionnée</span>
+                      <strong id="debtChartTotal" class="chart-insight-value"></strong>
+                    </div>
+                    <span class="small text-muted">Survolez une barre ou une section de l’anneau pour consulter le montant exact.</span>
                   </div>
                 <?php else: ?>
                   <div class="text-center text-muted py-5">Aucune dette à représenter.</div>
@@ -1132,14 +1169,27 @@ require __DIR__ . '/../partials/app_header.php';
         options: {
           responsive: true,
           plugins: {
-            legend: { display: true, position: 'bottom' },
-            tooltip: { mode: 'index', intersect: false }
+            legend: { display: true, position: 'bottom', labels: { usePointStyle: true, padding: 18 } },
+            tooltip: {
+              mode: 'index',
+              intersect: false,
+              callbacks: {
+                label: function (context) {
+                  const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(context.parsed.y || 0);
+                  return `${context.dataset.label} : ${amount} ${chartData.currency || ''}`.trim();
+                }
+              }
+            }
           },
           interaction: { mode: 'nearest', axis: 'x', intersect: false },
           scales: {
-            x: { grid: { display: false } },
+            x: {
+              grid: { display: false },
+              title: { display: true, text: 'Date (jour)' }
+            },
             y: {
               beginAtZero: true,
+              title: { display: true, text: `Montant encaissé (${chartData.currency || ''})` },
               ticks: {
                 callback: function (value) {
                   return new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
@@ -1151,12 +1201,36 @@ require __DIR__ . '/../partials/app_header.php';
       });
 
       const paymentSectionFilter = document.getElementById('paymentSectionFilter');
+      const paymentChartScope = document.getElementById('paymentChartScope');
+      const paymentChartTotal = document.getElementById('paymentChartTotal');
+      const formatChartAmount = function (amount) {
+        return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(amount);
+      };
+      const updatePaymentSummary = function () {
+        const selectedSection = paymentSectionFilter ? paymentSectionFilter.value : '';
+        const total = chart.data.datasets.reduce(function (sum, dataset, index) {
+          if (!chart.isDatasetVisible(index)) return sum;
+          return sum + dataset.data.reduce(function (datasetSum, value) {
+            return datasetSum + (Number(value) || 0);
+          }, 0);
+        }, 0);
+        if (paymentChartScope) {
+          paymentChartScope.textContent = selectedSection
+            ? `Total encaissé — ${selectedSection}`
+            : 'Total encaissé — toutes les sections';
+        }
+        if (paymentChartTotal) {
+          paymentChartTotal.textContent = `${formatChartAmount(total)} ${chartData.currency || ''}`.trim();
+        }
+      };
+      updatePaymentSummary();
       if (paymentSectionFilter) {
         paymentSectionFilter.addEventListener('change', function () {
           chart.data.datasets.forEach(function (dataset, index) {
             chart.setDatasetVisibility(index, !this.value || dataset.label === this.value);
           }, this);
           chart.update();
+          updatePaymentSummary();
         });
       }
 
@@ -1178,16 +1252,18 @@ require __DIR__ . '/../partials/app_header.php';
     const debtCurrencyFilter = document.getElementById('debtChartCurrency');
     if (debtChartCanvas && debtCurrencyFilter) {
       const debtChartData = __DASHBOARD_DEBT_CHART_DATA__;
-      const sectionPalette = ['#0d6efd', '#0b5ed7', '#0a58ca', '#3d8bfd', '#6ea8fe', '#084298', '#052c65'];
-      const currencyPalette = ['#1769aa', '#1d70b8', '#2878c7', '#367fa9', '#4a90d9', '#5b9bd5'];
+      const sectionPalette = ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ab'];
+      const sectionColors = (debtChartData.labels || []).map(function (_, index) {
+        return sectionPalette[index % sectionPalette.length];
+      });
       let debtChartType = 'bar';
       const selectedCurrency = debtCurrencyFilter.value;
-      const debtDatasets = (debtChartData.datasets || []).map(function (dataset, index) {
+      const debtDatasets = (debtChartData.datasets || []).map(function (dataset) {
         return {
           ...dataset,
           hidden: dataset.label !== selectedCurrency,
-          backgroundColor: sectionPalette.slice(0, (debtChartData.labels || []).length),
-          borderColor: '#ffffff',
+          backgroundColor: sectionColors,
+          borderColor: sectionColors,
           borderWidth: 1
         };
       });
@@ -1205,9 +1281,12 @@ require __DIR__ . '/../partials/app_header.php';
             legend: { display: false, position: 'bottom' },
             tooltip: {
               callbacks: {
+                title: function (items) {
+                  return items.length ? items[0].label : '';
+                },
                 label: function (context) {
                   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(context.raw || 0);
-                  return `${amount} ${context.dataset.label}`;
+                  return `Dette restante : ${amount} ${context.dataset.label}`;
                 }
               }
             }
@@ -1215,6 +1294,7 @@ require __DIR__ . '/../partials/app_header.php';
           scales: {
             x: {
               beginAtZero: true,
+              title: { display: true, text: `Dette restante (${selectedCurrency})` },
               ticks: {
                 callback: function (value) {
                   return new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
@@ -1226,19 +1306,38 @@ require __DIR__ . '/../partials/app_header.php';
         }
       });
 
+      const debtChartScope = document.getElementById('debtChartScope');
+      const debtChartTotal = document.getElementById('debtChartTotal');
+      const updateDebtSummary = function () {
+        const selectedDataset = debtChart.data.datasets.find(function (dataset) {
+          return dataset.label === debtCurrencyFilter.value;
+        });
+        const total = selectedDataset
+          ? selectedDataset.data.reduce(function (sum, value) { return sum + (Number(value) || 0); }, 0)
+          : 0;
+        if (debtChartScope) {
+          debtChartScope.textContent = `Dette totale — ${debtCurrencyFilter.value}`;
+        }
+        if (debtChartTotal) {
+          debtChartTotal.textContent = `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(total)} ${debtCurrencyFilter.value}`;
+        }
+      };
       const updateDebtChart = function () {
         debtChart.data.datasets.forEach(function (dataset, index) {
-          const currencyIndex = debtChartData.currencies.indexOf(dataset.label);
           debtChart.setDatasetVisibility(index, dataset.label === debtCurrencyFilter.value);
-          dataset.backgroundColor = debtChartType === 'doughnut'
-            ? sectionPalette.slice(0, debtChartData.labels.length)
-            : currencyPalette[currencyIndex % currencyPalette.length];
-          dataset.borderColor = debtChartType === 'doughnut' ? '#ffffff' : dataset.backgroundColor;
+          dataset.backgroundColor = sectionColors;
+          dataset.borderColor = debtChartType === 'doughnut'
+            ? '#ffffff'
+            : sectionColors;
         });
         debtChart.config.type = debtChartType;
         debtChart.options.indexAxis = debtChartType === 'bar' ? 'y' : 'x';
         debtChart.options.plugins.legend.display = debtChartType === 'doughnut';
+        if (debtChart.options.scales.x.title) {
+          debtChart.options.scales.x.title.text = `Dette restante (${debtCurrencyFilter.value})`;
+        }
         debtChart.update();
+        updateDebtSummary();
       };
 
       debtCurrencyFilter.addEventListener('change', updateDebtChart);
@@ -1256,25 +1355,6 @@ require __DIR__ . '/../partials/app_header.php';
       updateDebtChart();
     }
 
-    const searchToggle = document.getElementById('navbarSearchToggle');
-    const searchForm = document.getElementById('navbarSearchForm');
-    const searchClose = document.getElementById('navbarSearchClose');
-
-    if (searchToggle && searchForm) {
-      searchToggle.addEventListener('click', function (event) {
-        event.preventDefault();
-        searchForm.classList.toggle('d-none');
-        if (!searchForm.classList.contains('d-none')) {
-          searchForm.querySelector('input[type="search"]')?.focus();
-        }
-      });
-    }
-
-    if (searchClose && searchForm) {
-      searchClose.addEventListener('click', function () {
-        searchForm.classList.add('d-none');
-      });
-    }
   });
 </script>
 SCRIPT;

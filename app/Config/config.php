@@ -35,8 +35,8 @@ $paymentConfig = static function (string $name, string $default = ''): string {
 };
 
 // SMS / WhatsApp notification settings
-// Primary SMS/WhatsApp provider: 'infobip', 'twilio' or 'generic'.
-// SMS automatically falls back between Infobip and Twilio if the primary fails.
+// Primary SMS/WhatsApp provider: 'infobip', 'twilio', 'textbee' or 'generic'.
+// Infobip/Twilio SMS can fall back to each other; TextBee uses its configured device only.
 // Channel supported: 'whatsapp', 'sms', 'both'
 define('PAYMENT_PROVIDER', $paymentConfig('PAYMENT_PROVIDER', 'infobip'));
 define('PAYMENT_CHANNEL', $paymentConfig('PAYMENT_CHANNEL', 'both'));
@@ -45,6 +45,12 @@ define('PAYMENT_SMS_API_TOKEN', $paymentConfig('PAYMENT_SMS_API_TOKEN'));
 define('PAYMENT_SMS_SENDER', $paymentConfig('PAYMENT_SMS_SENDER'));
 define('PAYMENT_WHATSAPP_API_URL', $paymentConfig('PAYMENT_WHATSAPP_API_URL'));
 define('PAYMENT_WHATSAPP_API_TOKEN', $paymentConfig('PAYMENT_WHATSAPP_API_TOKEN'));
+define(
+    'PAYMENT_TEXTBEE_API_URL',
+    $paymentConfig('PAYMENT_TEXTBEE_API_URL', 'https://api.textbee.dev/api/v1/gateway/send-sms')
+);
+define('PAYMENT_TEXTBEE_API_KEY', $paymentConfig('PAYMENT_TEXTBEE_API_KEY'));
+define('PAYMENT_TEXTBEE_DEVICE_ID', $paymentConfig('PAYMENT_TEXTBEE_DEVICE_ID'));
 
 // Infobip credentials
 define('PAYMENT_INFOBIP_BASE_URL', rtrim($paymentConfig('PAYMENT_INFOBIP_BASE_URL'), '/'));
