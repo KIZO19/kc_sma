@@ -1,15 +1,18 @@
 <?php require __DIR__ . '/../partials/app_header.php'; ?>
+<?php $isReceiptBook = ($role ?? '') === 'comptable_école'; ?>
 <section class="content-header">
   <div class="container-fluid">
     <div class="row mb-2">
       <div class="col-sm-6">
-        <h1>Paiements reçus</h1>
-        <p class="text-muted">Liste des paiements enregistrés</p>
+        <h1><?= $isReceiptBook ? 'Carnet de reçus' : 'Paiements reçus' ?></h1>
+        <p class="text-muted"><?= $isReceiptBook
+          ? 'Tous les reçus de paiement des élèves de votre école. Ouvrez un reçu pour le consulter ou l’imprimer.'
+          : 'Liste des paiements enregistrés' ?></p>
       </div>
       <div class="col-sm-6">
         <ol class="breadcrumb float-sm-end">
           <li class="breadcrumb-item"><a href="<?= BASE_URL ?>/dashboard">Dashboard</a></li>
-          <li class="breadcrumb-item active">Paiements</li>
+          <li class="breadcrumb-item active"><?= $isReceiptBook ? 'Carnet de reçus' : 'Paiements' ?></li>
         </ol>
       </div>
     </div>

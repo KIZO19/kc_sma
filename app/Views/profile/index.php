@@ -48,6 +48,18 @@
                     <div class="mb-3">
                       <label class="form-label">Photo de profil (avatar)</label>
                       <input type="file" name="avatar" accept="image/png,image/jpeg" class="form-control">
+                      <div class="mt-2" data-photo-camera>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-camera-start>Prendre une photo</button>
+                        <div class="mt-2" data-camera-panel hidden>
+                          <video class="d-block mb-2" data-camera-video autoplay playsinline muted
+                                 aria-label="Aperçu de la caméra" style="max-width:100%;width:320px"></video>
+                          <button type="button" class="btn btn-primary btn-sm" data-camera-capture>Capturer</button>
+                          <button type="button" class="btn btn-outline-secondary btn-sm" data-camera-stop>Annuler</button>
+                        </div>
+                        <p class="form-text mb-0" data-camera-status role="status" aria-live="polite"></p>
+                        <img class="mt-2" data-camera-preview alt="Aperçu de la photo capturée"
+                             hidden style="max-width:160px;max-height:160px;object-fit:cover">
+                      </div>
                       <div class="form-text">Formats autorisés: PNG, JPEG. Taille max: 250 KB.</div>
                     </div>
                     <div class="mb-3">

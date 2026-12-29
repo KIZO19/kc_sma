@@ -81,7 +81,7 @@
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fermer"></button>
         </div>
         <div class="modal-body">
-          <p>Voici les cookies utilisés par KC_SMA sur ce site. Les cookies nécessaires à la connexion restent actifs. Aucun cookie publicitaire ou de mesure d’audience n’a été identifié.</p>
+          <p>KC_SMA utilise des cookies nécessaires à la connexion et à la mémorisation de vos choix. Le cookie de thème est facultatif. Aucun cookie publicitaire ou de mesure d’audience n’est utilisé.</p>
           <div class="table-responsive">
             <table class="table table-sm align-middle">
               <thead>
@@ -100,6 +100,12 @@
                   <td><span class="badge text-bg-secondary">Toujours actif</span></td>
                 </tr>
                 <tr>
+                  <th scope="row">adminkc_cookie_consent</th>
+                  <td>Mémoriser votre choix de cookies</td>
+                  <td>6 mois</td>
+                  <td id="cookieConsentStatus">Pas encore choisi</td>
+                </tr>
+                <tr>
                   <th scope="row">adminkc_theme_mode</th>
                   <td>Mémoriser le thème choisi</td>
                   <td>1 an</td>
@@ -112,7 +118,7 @@
             <input class="form-check-input" type="checkbox" role="switch" id="allowThemeCookie">
             <label class="form-check-label" for="allowThemeCookie">Mémoriser mon choix de thème sur cet appareil</label>
           </div>
-          <p class="form-text mb-0 mt-2">Le cookie de session est indispensable au fonctionnement de votre compte. Sa valeur n’est pas affichée pour protéger votre connexion.</p>
+          <p class="form-text mb-0 mt-2">Les cookies de session et de mémorisation de votre consentement sont indispensables. Le cookie de thème est facultatif. La valeur du cookie de session n’est pas affichée pour protéger votre connexion.</p>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Fermer</button>
@@ -121,6 +127,22 @@
       </div>
     </div>
   </div>
+  <section id="cookieConsentBanner" class="position-fixed bottom-0 start-0 end-0 p-3" style="z-index:1080" hidden
+           role="region" aria-labelledby="cookieConsentTitle">
+    <div class="card shadow mx-auto" style="max-width:900px">
+      <div class="card-body d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
+        <div>
+          <h2 class="h6 mb-1" id="cookieConsentTitle">Vos choix de cookies</h2>
+          <p class="small text-muted mb-0">Le cookie de session est nécessaire. Le cookie de thème est facultatif. Aucun cookie publicitaire ou de mesure d’audience.</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="rejectOptionalCookies">Tout refuser</button>
+          <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#cookiePreferencesModal">Personnaliser</button>
+          <button type="button" class="btn btn-primary btn-sm" id="acceptAllCookies">Tout accepter</button>
+        </div>
+      </div>
+    </div>
+  </section>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
   <script src="<?= BASE_URL ?>/assets/adminlte.min.js"></script>
   <script src="<?= BASE_URL ?>/assets/app-datagrid.js"></script>
@@ -131,6 +153,7 @@
   <?php endif; ?>
   <script>
     const themeCookieName = 'adminkc_theme_mode';
+    const cookieConsentName = 'adminkc_cookie_consent';
 
     function getCookieValue(name) {
       const cookie = document.cookie.split('; ').find(item => item.startsWith(name + '='));
@@ -180,7 +203,27 @@
       const themeCookieExists = Boolean(getCookieValue(themeCookieName));
       const allowThemeCookie = document.getElementById('allowThemeCookie');
       const themeCookieStatus = document.getElementById('themeCookieStatus');
+      const cookieConsentStatus = document.getElementById('cookieConsentStatus');
+      const cookieConsentBanner = document.getElementById('cookieConsentBanner');
       const saveCookiePreferences = document.getElementById('saveCookiePreferences');
+      const acceptAllCookies = document.getElementById('acceptAllCookies');
+      const rejectOptionalCookies = document.getElementById('rejectOptionalCookies');
+
+      function saveCookieConsent(choice) {
+        const secureAttribute = window.location.protocol === 'https:' ? '; Secure' : '';
+        document.cookie = `${cookieConsentName}=${choice}; path=/; max-age=${60 * 60 * 24 * 180}; SameSite=Lax${secureAttribute}`;
+        if (cookieConsentStatus) {
+          cookieConsentStatus.textContent = 'Enregistré';
+          cookieConsentStatus.className = 'text-success';
+        }
+        if (cookieConsentBanner) {
+          cookieConsentBanner.hidden = true;
+        }
+      }
+
+      if (cookieConsentBanner) {
+        cookieConsentBanner.hidden = Boolean(getCookieValue(cookieConsentName));
+      }
 
       function updateThemeCookieStatus(isSaved) {
         if (themeCookieStatus) {
@@ -204,8 +247,35 @@
             applyThemeMode('auto', false);
             updateThemeCookieStatus(false);
           }
+          saveCookieConsent('custom');
           bootstrap.Modal.getOrCreateInstance(document.getElementById('cookiePreferencesModal')).hide();
         });
+      }
+
+      if (acceptAllCookies) {
+        acceptAllCookies.addEventListener('click', function () {
+          applyThemeMode(getThemeMode(), true);
+          updateThemeCookieStatus(true);
+          saveCookieConsent('accepted');
+        });
+      }
+
+      if (rejectOptionalCookies) {
+        rejectOptionalCookies.addEventListener('click', function () {
+          document.cookie = `${themeCookieName}=; path=/; max-age=0; SameSite=Lax`;
+          applyThemeMode('auto', false);
+          updateThemeCookieStatus(false);
+          if (allowThemeCookie) {
+            allowThemeCookie.checked = false;
+          }
+          saveCookieConsent('rejected');
+        });
+      }
+
+      if (cookieConsentStatus) {
+        const hasSavedConsent = Boolean(getCookieValue(cookieConsentName));
+        cookieConsentStatus.textContent = hasSavedConsent ? 'Enregistré' : 'Pas encore choisi';
+        cookieConsentStatus.className = hasSavedConsent ? 'text-success' : 'text-muted';
       }
 
       const cookiePreferencesModal = document.getElementById('cookiePreferencesModal');
@@ -215,29 +285,6 @@
           allowThemeCookie.checked = hasThemeCookie;
           updateThemeCookieStatus(hasThemeCookie);
         });
-      }
-
-      if (cookiePreferencesModal) {
-        const cookieNoticeSeenKey = 'adminkc_cookie_notice_seen_v1';
-        cookiePreferencesModal.addEventListener('hidden.bs.modal', function () {
-          try {
-            localStorage.setItem(cookieNoticeSeenKey, '1');
-          } catch (error) {
-            console.error('Impossible d’enregistrer la fermeture de la notification des cookies.', error);
-          }
-        });
-
-        let shouldShowCookieNotice = false;
-        try {
-          shouldShowCookieNotice = localStorage.getItem(cookieNoticeSeenKey) !== '1';
-        } catch (error) {
-          console.error('Impossible de vérifier si la notification des cookies a déjà été affichée.', error);
-          shouldShowCookieNotice = true;
-        }
-
-        if (shouldShowCookieNotice) {
-          bootstrap.Modal.getOrCreateInstance(cookiePreferencesModal).show();
-        }
       }
 
       if (searchToggle && searchForm) {
@@ -402,7 +449,7 @@
         themeButtons.forEach(button => {
           button.addEventListener('click', function () {
             const mode = this.dataset.themeMode;
-            applyThemeMode(mode);
+            applyThemeMode(mode, Boolean(getCookieValue(themeCookieName)));
           });
         });
       }
@@ -492,6 +539,108 @@
           }
         });
       }
+
+      document.querySelectorAll('[data-photo-camera]').forEach(function (camera) {
+        const field = camera.closest('.mb-3') || camera.closest('.col-md-6');
+        const fileSelector = 'input[name="photo"], input[name="avatar"]';
+        const fileInput = (field && field.querySelector(fileSelector))
+          || document.querySelector(fileSelector);
+        const startButton = camera.querySelector('[data-camera-start]');
+        const captureButton = camera.querySelector('[data-camera-capture]');
+        const stopButton = camera.querySelector('[data-camera-stop]');
+        const panel = camera.querySelector('[data-camera-panel]');
+        const video = camera.querySelector('[data-camera-video]');
+        const status = camera.querySelector('[data-camera-status]');
+        const preview = camera.querySelector('[data-camera-preview]');
+        let stream = null;
+        let previewUrl = null;
+
+        function stopCamera() {
+          if (stream) {
+            stream.getTracks().forEach(function (track) { track.stop(); });
+            stream = null;
+          }
+          video.srcObject = null;
+          panel.hidden = true;
+          startButton.hidden = false;
+        }
+
+        startButton.addEventListener('click', async function () {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            status.textContent = 'La caméra n’est pas disponible dans ce navigateur ou cette connexion.';
+            return;
+          }
+
+          startButton.disabled = true;
+          status.textContent = 'Demande d’accès à la caméra…';
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+            video.srcObject = stream;
+            panel.hidden = false;
+            startButton.hidden = true;
+            status.textContent = '';
+          } catch (error) {
+            status.textContent = 'Impossible d’accéder à la caméra. Vérifiez son autorisation ou choisissez une photo sur l’appareil.';
+          } finally {
+            startButton.disabled = false;
+          }
+        });
+
+        stopButton.addEventListener('click', stopCamera);
+
+        captureButton.addEventListener('click', async function () {
+          if (!video.videoWidth || !video.videoHeight || !fileInput) {
+            status.textContent = 'La caméra n’est pas encore prête. Réessayez dans un instant.';
+            return;
+          }
+
+          const canvas = document.createElement('canvas');
+          const scale = Math.min(1, 800 / video.videoWidth, 800 / video.videoHeight);
+          canvas.width = Math.round(video.videoWidth * scale);
+          canvas.height = Math.round(video.videoHeight * scale);
+          const context = canvas.getContext('2d');
+          if (!context) {
+            status.textContent = 'La photo n’a pas pu être capturée. Réessayez ou choisissez un fichier.';
+            return;
+          }
+          context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+          try {
+            let blob = null;
+            for (const quality of [0.82, 0.68, 0.52]) {
+              blob = await new Promise(function (resolve) {
+                canvas.toBlob(resolve, 'image/jpeg', quality);
+              });
+              if (blob && blob.size <= 250 * 1024) break;
+              canvas.width = Math.round(canvas.width * 0.75);
+              canvas.height = Math.round(canvas.height * 0.75);
+            }
+
+            if (!blob || blob.size > 250 * 1024) {
+              status.textContent = 'La photo est trop volumineuse. Réessayez avec un cadrage plus simple.';
+              return;
+            }
+
+            const transfer = new DataTransfer();
+            transfer.items.add(new File([blob], 'photo-eleve.jpg', { type: 'image/jpeg' }));
+            fileInput.files = transfer.files;
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+            if (previewUrl) URL.revokeObjectURL(previewUrl);
+            previewUrl = URL.createObjectURL(blob);
+            preview.src = previewUrl;
+            preview.hidden = false;
+            status.textContent = 'Photo capturée. Elle sera envoyée avec le formulaire.';
+            stopCamera();
+          } catch (error) {
+            status.textContent = 'La photo n’a pas pu être capturée. Réessayez ou choisissez un fichier.';
+          }
+        });
+
+        window.addEventListener('pagehide', function () {
+          stopCamera();
+          if (previewUrl) URL.revokeObjectURL(previewUrl);
+        }, { once: true });
+      });
     });
   </script>
   <?php if (!empty($user['id'])): ?>

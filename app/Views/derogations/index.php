@@ -1,13 +1,6 @@
 <?php require __DIR__ . '/../partials/app_header.php'; ?>
 <?php
 $formatMoney = static fn ($amount): string => number_format((float) $amount, 2, ',', ' ');
-$formatFinancial = static function (array $financial, string $key) use ($formatMoney): string {
-  $amounts = [];
-  foreach ($financial as $currency => $values) {
-    $amounts[] = $formatMoney($values[$key] ?? 0) . ' ' . $currency;
-  }
-  return $amounts ? implode('<br>', array_map(static fn (string $amount): string => htmlspecialchars($amount, ENT_QUOTES, 'UTF-8'), $amounts)) : '<span class="text-muted">—</span>';
-};
 $formatFinancialText = static function (array $financial, string $key) use ($formatMoney): string {
   $amounts = [];
   foreach ($financial as $currency => $values) {
@@ -74,44 +67,55 @@ $formatFinancialText = static function (array $financial, string $key) use ($for
       </div>
     <?php endif; ?>
 
-    <div class="card card-outline card-secondary">
-      <div class="card-header"><h3 class="card-title">Historique des demandes</h3></div>
-      <div class="card-body p-0">
-        <?php if (empty($requests)): ?>
-          <div class="p-4 text-center text-muted">Aucune demande de dérogation enregistrée.</div>
-        <?php else: ?>
-          <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-              <thead class="table-light"><tr><th>Élève</th><th>Demandeur</th><th>Protégé jusqu’au</th><th class="text-end">Déjà payé</th><th class="text-end">Exonéré</th><th class="text-end">Reste dû</th><th>Motif</th><th>Statut</th><?php if (!empty($canValidate)): ?><th>Décision</th><?php endif; ?></tr></thead>
-              <tbody>
-                <?php foreach ($requests as $request): ?>
-                  <?php $status = $request['statut'] ?? 'En_attente'; ?>
-                  <tr id="derogation-<?= (int) $request['id'] ?>">
-                    <td><strong><?= htmlspecialchars($request['eleve_nom'] ?? '') ?></strong><br><small class="text-muted"><?= htmlspecialchars($request['matricule'] ?? '') ?></small></td>
-                    <td><?= htmlspecialchars($request['demandeur_nom'] ?? 'Compte indisponible', ENT_QUOTES, 'UTF-8') ?></td>
-                    <td><?= htmlspecialchars(date('d/m/Y', strtotime($request['date_fin'] ?? 'now'))) ?></td>
-                    <td class="text-end text-nowrap"><?= $formatFinancial($request['financial_summary'] ?? [], 'paid') ?></td>
-                    <td class="text-end text-nowrap"><?= $formatFinancial($request['financial_summary'] ?? [], 'exonerated') ?></td>
-                    <td class="text-end text-nowrap fw-semibold text-danger"><?= $formatFinancial($request['financial_summary'] ?? [], 'remaining') ?></td>
-                    <td><?= htmlspecialchars($request['motif'] ?? '') ?></td>
-                    <td><span class="badge <?= $status === 'Approuvee' ? 'bg-success' : ($status === 'Refusee' ? 'bg-danger' : 'bg-warning text-dark') ?>"><?= htmlspecialchars(str_replace('_', ' ', $status)) ?></span></td>
-                    <?php if (!empty($canValidate)): ?>
-                      <td>
-                        <?php if ($status === 'En_attente'): ?>
-                          <form method="post" action="<?= BASE_URL ?>/derogations/decide" class="d-flex gap-1">
-                            <input type="hidden" name="id" value="<?= (int) $request['id'] ?>">
-                            <button class="btn btn-sm btn-success" name="decision" value="Approuvee" type="submit">Approuver</button>
-                            <button class="btn btn-sm btn-outline-danger" name="decision" value="Refusee" type="submit">Refuser</button>
-                          </form>
-                        <?php else: ?><small class="text-muted"><?= htmlspecialchars($request['commentaire'] ?? '') ?></small><?php endif; ?>
-                      </td>
-                    <?php endif; ?>
-                  </tr>
-                <?php endforeach; ?>
-              </tbody>
-            </table>
+    <div class="card card-outline card-secondary" id="derogationHistory"
+         data-poll-url="<?= htmlspecialchars(BASE_URL . '/derogations/poll', ENT_QUOTES, 'UTF-8') ?>">
+      <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <h3 class="card-title">Historique des demandes</h3>
+        <span id="derogationRefreshStatus" class="small text-muted" role="status" aria-live="polite">Actualisation automatique toutes les 30 secondes</span>
+      </div>
+      <div class="card-body">
+        <div class="row g-2 mb-3">
+          <div class="col-12 col-lg-4">
+            <label class="form-label" for="derogationSearch">Rechercher</label>
+            <input id="derogationSearch" class="form-control" type="search" placeholder="Élève, demandeur ou motif">
           </div>
-        <?php endif; ?>
+          <div class="col-12 col-md-6 col-lg-2">
+            <label class="form-label" for="derogationStatusFilter">Statut</label>
+            <select id="derogationStatusFilter" class="form-select">
+              <option value="">Tous les statuts</option>
+              <option value="En_attente">En attente</option>
+              <option value="Approuvee">Approuvée</option>
+              <option value="Refusee">Refusée</option>
+            </select>
+          </div>
+          <div class="col-12 col-md-6 col-lg-2">
+            <label class="form-label" for="derogationExpiryFilter">Échéance</label>
+            <select id="derogationExpiryFilter" class="form-select">
+              <option value="">Toutes</option>
+              <option value="soon">Expire sous 7 jours</option>
+              <option value="expired">Expirées</option>
+              <option value="active">Actives, plus de 7 jours</option>
+            </select>
+          </div>
+          <div class="col-6 col-lg-2">
+            <label class="form-label" for="derogationDateFrom">Échéance après</label>
+            <input id="derogationDateFrom" class="form-control" type="date">
+          </div>
+          <div class="col-6 col-lg-2">
+            <label class="form-label" for="derogationDateTo">Échéance avant</label>
+            <input id="derogationDateTo" class="form-control" type="date">
+          </div>
+        </div>
+        <p id="derogationResultCount" class="small text-muted" aria-live="polite"></p>
+        <div class="table-responsive">
+          <table class="table table-hover align-middle mb-0">
+            <thead class="table-light"><tr><th>Élève</th><th>Demandeur</th><th>Protégé jusqu’au</th><th>Échéance</th><th class="text-end">Déjà payé</th><th class="text-end">Exonéré</th><th class="text-end">Reste dû</th><th>Motif</th><th>Statut</th><?php if (!empty($canValidate)): ?><th>Décision</th><?php endif; ?></tr></thead>
+            <tbody id="derogationRequestsTableBody">
+              <?php require __DIR__ . '/_rows.php'; ?>
+            </tbody>
+          </table>
+          <div id="derogationNoResults" class="p-4 text-center text-muted" hidden></div>
+        </div>
       </div>
     </div>
   </div>
@@ -133,6 +137,83 @@ $formatFinancialText = static function (array $financial, string $key) use ($for
 
     studentSelect.addEventListener('change', updateFinancialSummary);
     updateFinancialSummary();
+  })();
+</script>
+<script>
+  (() => {
+    const history = document.getElementById('derogationHistory');
+    const tableBody = document.getElementById('derogationRequestsTableBody');
+    if (!history || !tableBody) return;
+
+    const search = document.getElementById('derogationSearch');
+    const statusFilter = document.getElementById('derogationStatusFilter');
+    const expiryFilter = document.getElementById('derogationExpiryFilter');
+    const dateFrom = document.getElementById('derogationDateFrom');
+    const dateTo = document.getElementById('derogationDateTo');
+    const resultCount = document.getElementById('derogationResultCount');
+    const noResults = document.getElementById('derogationNoResults');
+    const refreshStatus = document.getElementById('derogationRefreshStatus');
+    let polling = false;
+
+    const applyFilters = () => {
+      const query = search.value.trim().toLocaleLowerCase('fr');
+      const selectedStatus = statusFilter.value;
+      const selectedExpiry = expiryFilter.value;
+      const startDate = dateFrom.value;
+      const endDate = dateTo.value;
+      const rows = Array.from(tableBody.rows);
+      let visibleCount = 0;
+
+      rows.forEach(row => {
+        const matches = (!query || row.textContent.toLocaleLowerCase('fr').includes(query))
+          && (!selectedStatus || row.dataset.status === selectedStatus)
+          && (!selectedExpiry || row.dataset.expiry === selectedExpiry)
+          && (!startDate || row.dataset.date >= startDate)
+          && (!endDate || row.dataset.date <= endDate);
+        row.hidden = !matches;
+        if (matches) visibleCount++;
+      });
+
+      resultCount.textContent = `${visibleCount} demande${visibleCount === 1 ? '' : 's'} affichée${visibleCount === 1 ? '' : 's'} sur ${rows.length}.`;
+      noResults.hidden = visibleCount > 0;
+      noResults.textContent = rows.length === 0
+        ? 'Aucune demande de dérogation enregistrée.'
+        : 'Aucune demande ne correspond aux filtres sélectionnés.';
+    };
+
+    [search, statusFilter, expiryFilter, dateFrom, dateTo].forEach(control => {
+      control.addEventListener(control === search ? 'input' : 'change', applyFilters);
+    });
+
+    const refreshRequests = async () => {
+      if (polling || document.visibilityState === 'hidden') return;
+      polling = true;
+      try {
+        const response = await fetch(history.dataset.pollUrl, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' }
+        });
+        if (!response.ok) throw new Error('Échec de l’actualisation');
+        const result = await response.json();
+        if (typeof result.html !== 'string') throw new Error('Réponse invalide');
+        if (tableBody.innerHTML !== result.html) {
+          tableBody.innerHTML = result.html;
+        }
+        applyFilters();
+        refreshStatus.textContent = `Mis à jour à ${new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date())}`;
+      } catch (error) {
+        refreshStatus.textContent = 'Actualisation impossible. Nouvelle tentative automatique.';
+      } finally {
+        polling = false;
+      }
+    };
+
+    applyFilters();
+    window.setInterval(refreshRequests, 30000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') refreshRequests();
+    });
   })();
 </script>
 <?php require __DIR__ . '/../partials/app_footer.php'; ?>

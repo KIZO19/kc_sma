@@ -274,7 +274,7 @@ class Controller
                 ['name' => 'Recouvrements', 'path' => '/recouvrements', 'icon' => 'bi-cash-stack'],
                 ['name' => 'Paie des agents', 'path' => '/paies-agents', 'icon' => 'bi-cash-coin'],
                 ['name' => 'Caisses & Banques', 'path' => '/comptes', 'icon' => 'bi-bank'],
-                ['name' => 'Paiements', 'path' => '/paiements', 'icon' => 'bi-currency-dollar'],
+                ['name' => 'Carnet de reçus', 'path' => '/paiements', 'icon' => 'bi-journal-text'],
                 ['name' => 'Événements', 'path' => '/evenements', 'icon' => 'bi-calendar-event'],
                 ['name' => 'Rapports', 'path' => '/rapports', 'icon' => 'bi-file-earmark-bar-graph'],
             ],

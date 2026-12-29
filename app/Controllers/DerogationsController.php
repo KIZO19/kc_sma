@@ -59,6 +59,44 @@ class DerogationsController extends Controller
         ]);
     }
 
+    public function poll(): void
+    {
+        Auth::requireAuth();
+        Auth::requireRoles(array_merge(self::REQUEST_ROLES, self::VALIDATION_ROLES, self::PARENT_ROLES));
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
+            http_response_code(405);
+            header('Allow: GET');
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['error' => 'Méthode non autorisée.'], JSON_UNESCAPED_UNICODE);
+            return;
+        }
+
+        $user = Auth::refresh() ?: Auth::user();
+        $role = (string) ($user['role'] ?? 'default');
+        $ecoleId = (int) ($user['ecole_id'] ?? 0);
+        $isParent = in_array($role, self::PARENT_ROLES, true);
+        $sectionScopeId = $isParent ? null : $this->getSectionScopeForUser($user);
+        $requests = $ecoleId > 0
+            ? Derogation::getAllBySchool(
+                $ecoleId,
+                $sectionScopeId,
+                $isParent ? (int) ($user['reference_id'] ?? 0) : null
+            )
+            : [];
+        $canValidate = in_array($role, self::VALIDATION_ROLES, true);
+
+        ob_start();
+        require dirname(__DIR__) . '/Views/derogations/_rows.php';
+        $rowsHtml = ob_get_clean();
+
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store, private');
+        echo json_encode(
+            ['html' => $rowsHtml],
+            JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR
+        );
+    }
+
     public function request(): void
     {
         Auth::requireAuth();

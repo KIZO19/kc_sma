@@ -514,6 +514,18 @@ STYLE;
                       <div class="col-md-6 mb-3">
                         <label class="form-label" for="student-photo">Photo de l’élève <span class="text-muted fw-normal">(facultative, PNG/JPEG, 250 Ko maximum)</span></label>
                         <input id="student-photo" type="file" name="photo" accept="image/png,image/jpeg" class="form-control">
+                        <div class="mt-2" data-photo-camera>
+                          <button type="button" class="btn btn-outline-secondary btn-sm" data-camera-start>Prendre une photo</button>
+                          <div class="mt-2" data-camera-panel hidden>
+                            <video class="d-block mb-2" data-camera-video autoplay playsinline muted
+                                   aria-label="Aperçu de la caméra" style="max-width:100%;width:320px"></video>
+                            <button type="button" class="btn btn-primary btn-sm" data-camera-capture>Capturer</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" data-camera-stop>Annuler</button>
+                          </div>
+                          <p class="form-text mb-0" data-camera-status role="status" aria-live="polite"></p>
+                          <img class="mt-2" data-camera-preview alt="Aperçu de la photo capturée"
+                               hidden style="max-width:160px;max-height:160px;object-fit:cover">
+                        </div>
                       </div>
                       <div class="col-12">
                         <p class="form-label mb-2">Adresse de résidence</p>

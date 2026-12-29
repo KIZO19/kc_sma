@@ -51,39 +51,42 @@ class PaiementsController extends Controller
         $totalDebtByCurrency = $eleveId !== null ? DetteEleve::computeOutstandingFromApplicableFees($eleveId) : [];
         $totalDebt = $eleveId !== null ? array_sum($totalDebtByCurrency) : null;
 
-        // Show only enrolled (validated) students who still have outstanding debts for selection
+        // Include every student with a receipt, including those whose fees are fully paid.
         $db = Database::getConnection();
-        if ($userSchool > 0) {
-            $stmtSql =
-                'SELECT DISTINCT e.* FROM eleves e '
-                . 'INNER JOIN dettes_eleves d ON d.eleve_id = e.id '
-                . 'LEFT JOIN inscriptions i ON i.eleve_id = e.id '
-                . 'LEFT JOIN classes c ON i.classe_id = c.id '
-                . "WHERE d.montant_restant > 0 AND e.statut_eleve = :statut AND (e.ecole_id = :ecole_id OR c.ecole_id = :ecole_id) ";
-            $params = [':statut' => 'actif', ':ecole_id' => $userSchool];
-            if ($sectionScopeId !== null) {
-                $stmtSql .= 'AND EXISTS (SELECT 1 FROM inscriptions si INNER JOIN classes sc ON sc.id = si.classe_id '
-                    . 'WHERE si.eleve_id = e.id AND sc.ecole_id = :section_school AND sc.section_id = :section_id) ';
-                $params[':section_school'] = $userSchool;
-                $params[':section_id'] = $sectionScopeId;
-            }
-            $stmtSql .= 'ORDER BY e.nom ASC, e.postnom ASC, e.prenom ASC';
-            $stmt = $db->prepare($stmtSql);
-            $stmt->execute($params);
-            $students = $stmt->fetchAll();
-        } elseif ($role === 'super_admin') {
-            $stmt = $db->prepare('SELECT DISTINCT e.* FROM eleves e INNER JOIN dettes_eleves d ON d.eleve_id = e.id WHERE d.montant_restant > 0 AND e.statut_eleve = :statut ORDER BY e.nom ASC, e.postnom ASC, e.prenom ASC');
-            $stmt->execute([':statut' => 'actif']);
-            $students = $stmt->fetchAll();
-        } else {
-            $students = [];
+        $studentsSql = 'SELECT DISTINCT e.*
+            FROM eleves e
+            INNER JOIN comptes_eleves ce ON ce.eleve_id = e.id
+            INNER JOIN ecritures_comptables_eleves ece ON ece.compte_eleve_id = ce.id
+            WHERE ece.type_mouvement = :type
+              AND NULLIF(TRIM(ece.reference_recu), \'\') IS NOT NULL
+              AND ece.reference_recu NOT LIKE \'REG-FRAIS-%\'';
+        $studentParams = [':type' => 'CREDIT'];
+        if ($role !== 'super_admin') {
+            $studentsSql .= ' AND (
+                e.ecole_id = :student_school
+                OR EXISTS (SELECT 1 FROM inscriptions i INNER JOIN classes c ON i.classe_id = c.id WHERE i.eleve_id = e.id AND c.ecole_id = :class_school)
+                OR EXISTS (SELECT 1 FROM frais_scolaires fs INNER JOIN classes c2 ON c2.id = fs.classe_id WHERE fs.id = ece.frais_id AND c2.ecole_id = :fee_school)
+            )';
+            $studentParams[':student_school'] = $userSchool;
+            $studentParams[':class_school'] = $userSchool;
+            $studentParams[':fee_school'] = $userSchool;
         }
+        if ($sectionScopeId !== null) {
+            $studentsSql .= ' AND EXISTS (SELECT 1 FROM inscriptions si INNER JOIN classes sc ON si.classe_id = sc.id '
+                . 'WHERE si.eleve_id = e.id AND sc.ecole_id = :section_school AND sc.section_id = :section_id)';
+            $studentParams[':section_school'] = $userSchool;
+            $studentParams[':section_id'] = $sectionScopeId;
+        }
+        $studentsSql .= ' ORDER BY e.nom ASC, e.postnom ASC, e.prenom ASC';
+        $studentsStmt = $db->prepare($studentsSql);
+        $studentsStmt->execute($studentParams);
+        $students = $studentsStmt->fetchAll();
         $authorizedFeeIds = in_array($role, ['super_admin', 'comptable_école'], true)
             ? []
             : PaiementAutorisation::getAuthorizedFeeIdsForUser($user);
 
         $this->view('paiements/index', [
-            'title' => APP_NAME . ' - Paiements',
+            'title' => APP_NAME . ' - ' . ($role === 'comptable_école' ? 'Carnet de reçus' : 'Paiements'),
             'user' => $user,
             'role' => $role,
             'roleLabel' => User::getRoleLabel($role),
