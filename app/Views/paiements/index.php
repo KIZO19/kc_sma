@@ -123,7 +123,7 @@
                       <td data-key="agent_nom"><?= htmlspecialchars($p['agent_nom'] ?? '') ?></td>
                       <td data-key="agent_fonction"><?= htmlspecialchars($p['agent_fonction'] ?? '') ?></td>
                       <td>
-                        <a href="<?= BASE_URL ?>/paiements/receipt?id=<?= urlencode($p['id']) ?>" class="btn btn-sm btn-outline-primary">Reçu</a>
+                        <a href="<?= BASE_URL ?>/paiements/receipt?id=<?= urlencode($p['id']) ?>" class="btn btn-sm btn-outline-primary">Reçu sjd</a>
                         <?php if (!empty($p['annulee_at'])): ?>
                           <span class="small text-danger">Annulé</span>
                         <?php elseif (!empty($canEditPayments) && strpos((string) ($p['id'] ?? ''), 'legacy-') !== 0): ?>
@@ -307,6 +307,7 @@
 
         // Polling: refresh payments every 5 seconds
         let lastDataHash = null;
+        let paymentsPollingInterval = null;
         function buildPaymentsListUrl() {
           const url = new URL('<?= BASE_URL ?>/paiements/listJson', window.location.origin);
           if (eleveFilterSelect && eleveFilterSelect.value) {
@@ -360,9 +361,26 @@
           }
         }
 
-        // start polling
-        fetchPaymentsAndUpdate();
-        setInterval(fetchPaymentsAndUpdate, 5000);
+        function startPaymentsPolling() {
+          if (paymentsPollingInterval !== null || document.visibilityState !== 'visible') return;
+          fetchPaymentsAndUpdate();
+          paymentsPollingInterval = window.setInterval(fetchPaymentsAndUpdate, 5000);
+        }
+
+        function stopPaymentsPolling() {
+          if (paymentsPollingInterval === null) return;
+          window.clearInterval(paymentsPollingInterval);
+          paymentsPollingInterval = null;
+        }
+
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible') {
+            startPaymentsPolling();
+          } else {
+            stopPaymentsPolling();
+          }
+        });
+        startPaymentsPolling();
       });
     </script>
   </div>

@@ -14,18 +14,18 @@ class PasswordReset
         $db = Database::getConnection();
         $sql = "SELECT u.id, u.nom_complet, u.role, u.reference_id, u.ecole_id, u.identifiant,
                     CASE
-                        WHEN u.role = 'parent_ecole' THEN p.email
-                        WHEN u.role = 'eleve_ecole' THEN student_parent.email
-                        WHEN u.role IN ('agent_ecole', 'enseignant_école', 'préfet_école', 'DE_école', 'DD_école', 'DP_école', 'DA_école', 'comptable_école', 'sec_école') THEN a.email
-                        WHEN u.role IN ('ecole_admin', 'promoteur_école') THEN s.email_officiel
+                        WHEN u.role IN ('parent_ecole', 'parent_école') THEN p.email
+                        WHEN u.role IN ('eleve_ecole', 'eleve_école') THEN student_parent.email
+                        WHEN u.role IN ('agent_ecole', 'agent_école', 'enseignant_école', 'préfet_école', 'prefet_école', 'DE_école', 'DD_école', 'DP_école', 'DA_école', 'comptable_école', 'sec_école') THEN a.email
+                        WHEN u.role IN ('ecole_admin', 'promoteur_école', 'promoteur_ecole') THEN s.email_officiel
                         ELSE NULL
                     END AS recovery_email
                 FROM utilisateurs u
-                LEFT JOIN parents p ON u.role = 'parent_ecole' AND u.reference_id = p.id
-                LEFT JOIN agents a ON u.role IN ('agent_ecole', 'enseignant_école', 'préfet_école', 'DE_école', 'DD_école', 'DP_école', 'DA_école', 'comptable_école', 'sec_école') AND u.reference_id = a.id
-                LEFT JOIN eleves e ON u.role = 'eleve_ecole' AND u.reference_id = e.id
+                LEFT JOIN parents p ON u.role IN ('parent_ecole', 'parent_école') AND u.reference_id = p.id
+                LEFT JOIN agents a ON u.role IN ('agent_ecole', 'agent_école', 'enseignant_école', 'préfet_école', 'prefet_école', 'DE_école', 'DD_école', 'DP_école', 'DA_école', 'comptable_école', 'sec_école') AND u.reference_id = a.id
+                LEFT JOIN eleves e ON u.role IN ('eleve_ecole', 'eleve_école') AND u.reference_id = e.id
                 LEFT JOIN parents student_parent ON e.parent_id = student_parent.id
-                LEFT JOIN ecoles s ON u.role IN ('ecole_admin', 'promoteur_école') AND u.ecole_id = s.id
+                LEFT JOIN ecoles s ON u.role IN ('ecole_admin', 'promoteur_école', 'promoteur_ecole') AND u.ecole_id = s.id
                 WHERE LOWER(u.identifiant) = LOWER(:identifier_user)
                     OR LOWER(p.email) = LOWER(:identifier_parent_email)
                     OR p.telephone = :identifier_parent_phone

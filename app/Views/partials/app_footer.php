@@ -73,6 +73,19 @@
     </div>
   </div>
   <?php endif; ?>
+  <div class="modal fade" id="profilePhotoModal" tabindex="-1" aria-labelledby="profilePhotoModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+      <div class="modal-content bg-dark">
+        <div class="modal-header border-0">
+          <h2 class="modal-title fs-5 text-white" id="profilePhotoModalTitle">Photo de profil</h2>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Fermer"></button>
+        </div>
+        <div class="modal-body text-center pt-0">
+          <img id="profilePhotoModalImage" class="img-fluid rounded" alt="Photo de profil agrandie" style="max-height:80vh;">
+        </div>
+      </div>
+    </div>
+  </div>
   <div class="modal fade" id="cookiePreferencesModal" tabindex="-1" aria-labelledby="cookiePreferencesTitle" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
       <div class="modal-content">
@@ -143,9 +156,9 @@
       </div>
     </div>
   </section>
-  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
-  <script src="<?= BASE_URL ?>/assets/adminlte.min.js"></script>
-  <script src="<?= BASE_URL ?>/assets/app-datagrid.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous" defer></script>
+  <script src="<?= BASE_URL ?>/assets/adminlte.min.js" defer></script>
+  <script src="<?= BASE_URL ?>/assets/app-datagrid.js" defer></script>
   <script src="<?= BASE_URL ?>/assets/live-notifications.js?v=ux-20261129" defer></script>
   <script src="<?= BASE_URL ?>/assets/floating-buttons.js" defer></script>
   <?php if (AI_CHAT_ENABLED && !empty($user['id'])): ?>
@@ -154,6 +167,24 @@
   <script>
     const themeCookieName = 'adminkc_theme_mode';
     const cookieConsentName = 'adminkc_cookie_consent';
+
+    const profilePhotoModal = document.getElementById('profilePhotoModal');
+    const profilePhotoModalImage = document.getElementById('profilePhotoModalImage');
+    document.querySelectorAll('[data-profile-photo-preview]').forEach(function (photo) {
+      function openPhotoPreview(event) {
+        event.preventDefault();
+        event.stopPropagation();
+        profilePhotoModalImage.src = photo.currentSrc || photo.src;
+        bootstrap.Modal.getOrCreateInstance(profilePhotoModal).show();
+      }
+
+      photo.addEventListener('click', openPhotoPreview);
+      photo.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' || event.key === ' ') {
+          openPhotoPreview(event);
+        }
+      });
+    });
 
     function getCookieValue(name) {
       const cookie = document.cookie.split('; ').find(item => item.startsWith(name + '='));
@@ -348,9 +379,7 @@
           if (window.innerWidth < 768) {
             const isOpen = !document.body.classList.contains('sidebar-open');
             syncSidebarState(isOpen);
-            if (isOpen) {
-              document.getElementById('sidebarSearchInput')?.focus();
-            } else {
+            if (!isOpen) {
               sidebarToggle.focus();
             }
           } else {

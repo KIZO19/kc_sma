@@ -245,6 +245,14 @@
     @media (max-width: 767.98px) {
       .app-wrapper { display: block !important; min-height: 100vh; }
       .brand-text { display: none; }
+      .app-sidebar .school-context-card .brand-text {
+        display: block !important;
+        flex: 1;
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        line-height: 1.2;
+      }
       /* mobile: sidebar hidden by default, slides in as overlay */
       body.sidebar-mini .app-sidebar { display: block !important; width: min(84vw, 320px) !important; min-width: min(84vw, 320px) !important; max-width: min(84vw, 320px) !important; margin-left: 0 !important; visibility: visible !important; transform: translateX(-100%); position: fixed; left: 0; top: 0; bottom: 0; z-index: 1050; transition: transform .25s ease; }
       body.sidebar-open .app-sidebar { margin-left: 0 !important; transform: translateX(0); }
@@ -385,7 +393,7 @@ if (!empty($schoolContext['logo_url'])) {
 
                       if (!empty($avatarUrl)):
                       ?>
-                        <img src="<?= htmlspecialchars($avatarUrl) ?>" alt="Avatar" class="rounded-circle" style="width:42px;height:42px;object-fit:cover;">
+                        <img src="<?= htmlspecialchars($avatarUrl) ?>" alt="Avatar" class="rounded-circle profile-photo-preview" data-profile-photo-preview tabindex="0" role="button" aria-label="Agrandir la photo de profil" style="width:42px;height:42px;object-fit:cover;cursor:zoom-in;">
                       <?php else: ?>
                         <div class="bg-primary text-white rounded-circle d-flex align-items-center justify-content-center" style="width:42px;height:42px;"><i class="bi bi-person-fill"></i></div>
                       <?php endif; ?>
@@ -558,7 +566,7 @@ if (!empty($schoolContext['logo_url'])) {
         <div class="user-panel d-flex align-items-center mb-3">
           <div class="image me-2">
             <?php if (!empty($avatarUrl)): ?>
-              <img src="<?= htmlspecialchars($avatarUrl) ?>" alt="Avatar" class="rounded-circle" style="width:42px;height:42px;object-fit:cover;">
+              <img src="<?= htmlspecialchars($avatarUrl) ?>" alt="Avatar" class="rounded-circle profile-photo-preview" data-profile-photo-preview tabindex="0" role="button" aria-label="Agrandir la photo de profil" style="width:42px;height:42px;object-fit:cover;cursor:zoom-in;">
             <?php else: ?>
               <div class="bg-primary text-white rounded-circle d-flex align-items-center justify-content-center" style="width:42px;height:42px;"><i class="bi bi-person-fill"></i></div>
             <?php endif; ?>

@@ -1,14 +1,14 @@
 <?php
 $pageStyles = '<link rel="stylesheet" href="https://cdn.datatables.net/1.13.6/css/jquery.dataTables.min.css">'
     . '<link rel="stylesheet" href="https://cdn.datatables.net/buttons/2.4.1/css/buttons.dataTables.min.css">';
-$pageScripts = '<script src="https://code.jquery.com/jquery-3.7.1.min.js" crossorigin="anonymous"></script>'
-    . '<script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js" crossorigin="anonymous"></script>'
-    . '<script src="https://cdn.datatables.net/buttons/2.4.1/js/dataTables.buttons.min.js" crossorigin="anonymous"></script>'
-    . '<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" crossorigin="anonymous"></script>'
-    . '<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/pdfmake.min.js" crossorigin="anonymous"></script>'
-    . '<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js" crossorigin="anonymous"></script>'
-    . '<script src="https://cdn.datatables.net/buttons/2.4.1/js/buttons.html5.min.js" crossorigin="anonymous"></script>'
-    . '<script src="https://cdn.datatables.net/buttons/2.4.1/js/buttons.print.min.js" crossorigin="anonymous"></script>'
+$pageScripts = '<script src="https://code.jquery.com/jquery-3.7.1.min.js" crossorigin="anonymous" defer></script>'
+    . '<script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js" crossorigin="anonymous" defer></script>'
+    . '<script src="https://cdn.datatables.net/buttons/2.4.1/js/dataTables.buttons.min.js" crossorigin="anonymous" defer></script>'
+    . '<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" crossorigin="anonymous" defer></script>'
+    . '<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/pdfmake.min.js" crossorigin="anonymous" defer></script>'
+    . '<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js" crossorigin="anonymous" defer></script>'
+    . '<script src="https://cdn.datatables.net/buttons/2.4.1/js/buttons.html5.min.js" crossorigin="anonymous" defer></script>'
+    . '<script src="https://cdn.datatables.net/buttons/2.4.1/js/buttons.print.min.js" crossorigin="anonymous" defer></script>'
     . '<script>document.addEventListener("DOMContentLoaded", function() { $("#ecolesTable").DataTable({ dom: "Bfrtip", buttons: [ { extend: "excelHtml5", text: "Excel" }, { extend: "pdfHtml5", text: "PDF" }, { extend: "print", text: "Imprimer" } ], responsive: true, pageLength: 10, lengthMenu: [[5,10,25,50],[5,10,25,50]], language: { search: "Filtrer :", lengthMenu: "Afficher _MENU_ écoles", info: "Affichage de _START_ à _END_ sur _TOTAL_ écoles", infoEmpty: "Aucune école disponible", zeroRecords: "Aucune école trouvée", paginate: { first: "Premier", previous: "Précédent", next: "Suivant", last: "Dernier" }, buttons: { excel: "Excel", pdf: "PDF", print: "Imprimer" } }, columnDefs: [ { orderable: false, targets: [0,8] }, { searchable: false, targets: [0,8] } ], exportOptions: { columns: [1,2,3,4,5,6,7] } }); });</script>';
 require __DIR__ . '/../partials/app_header.php'; ?>
       <section class="content-header">

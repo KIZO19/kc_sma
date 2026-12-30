@@ -136,6 +136,11 @@ $isSchoolRegistration = ($old['role'] ?? '') === 'ecole_admin';
         <div class="alert alert-info py-2" role="status" id="school-registration-notice" <?= $isSchoolRegistration ? '' : 'hidden' ?>>
           Le compte École doit comporter un Promoteur et un Administrateur avant validation.
         </div>
+        <?php if (CLOUDFLARE_TURNSTILE_ENABLED): ?>
+          <div class="mb-3">
+            <div class="cf-turnstile" data-sitekey="<?= htmlspecialchars(CLOUDFLARE_TURNSTILE_SITE_KEY, ENT_QUOTES, 'UTF-8') ?>"></div>
+          </div>
+        <?php endif; ?>
         <div class="row">
           <div class="col-8">
             <a href="<?= BASE_URL ?>/login" class="text-center">J’ai déjà un compte</a>
@@ -144,6 +149,17 @@ $isSchoolRegistration = ($old['role'] ?? '') === 'ecole_admin';
             <button id="register-submit" type="submit" class="btn btn-primary btn-block"><?= $isSchoolRegistration ? 'Envoyer la demande' : 'Créer mon compte' ?></button>
           </div>
         </div>
+      </form>
+      <div class="text-center my-3"><span class="text-muted small">ou</span></div>
+      <form action="<?= BASE_URL ?>/auth/google" method="post">
+        <?php if (CLOUDFLARE_TURNSTILE_ENABLED): ?>
+          <div class="mb-3">
+            <div class="cf-turnstile" data-sitekey="<?= htmlspecialchars(CLOUDFLARE_TURNSTILE_SITE_KEY, ENT_QUOTES, 'UTF-8') ?>"></div>
+          </div>
+        <?php endif; ?>
+        <button type="submit" class="btn btn-outline-secondary w-100">
+          <i class="bi bi-google me-2" aria-hidden="true"></i>Se connecter avec Google
+        </button>
       </form>
     </div>
   </div>
@@ -170,7 +186,10 @@ $isSchoolRegistration = ($old['role'] ?? '') === 'ecole_admin';
     updateRegistrationFields();
   })();
 </script>
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
-<script src="<?= BASE_URL ?>/assets/adminlte.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous" defer></script>
+<script src="<?= BASE_URL ?>/assets/adminlte.min.js" defer></script>
+<?php if (CLOUDFLARE_TURNSTILE_ENABLED): ?>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+<?php endif; ?>
 </body>
 </html>

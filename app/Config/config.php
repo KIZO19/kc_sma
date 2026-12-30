@@ -74,6 +74,23 @@ define('MAIL_SMTP_ENCRYPTION', strtolower($paymentConfig('MAIL_SMTP_ENCRYPTION',
 define('MAIL_FROM_ADDRESS', $paymentConfig('MAIL_FROM_ADDRESS'));
 define('MAIL_FROM_NAME', $paymentConfig('MAIL_FROM_NAME', APP_NAME));
 
+// Google OAuth sign-in
+define('GOOGLE_CLIENT_ID', $paymentConfig('GOOGLE_CLIENT_ID'));
+define('GOOGLE_CLIENT_SECRET', $paymentConfig('GOOGLE_CLIENT_SECRET'));
+define('GOOGLE_REDIRECT_URI', $paymentConfig('GOOGLE_REDIRECT_URI'));
+define(
+    'GOOGLE_OAUTH_ENABLED',
+    GOOGLE_CLIENT_ID !== '' && GOOGLE_CLIENT_SECRET !== '' && GOOGLE_REDIRECT_URI !== ''
+);
+
+// Cloudflare Turnstile
+define('CLOUDFLARE_TURNSTILE_SITE_KEY', $paymentConfig('CLOUDFLARE_TURNSTILE_SITE_KEY'));
+define('CLOUDFLARE_TURNSTILE_SECRET_KEY', $paymentConfig('CLOUDFLARE_TURNSTILE_SECRET_KEY'));
+define(
+    'CLOUDFLARE_TURNSTILE_ENABLED',
+    CLOUDFLARE_TURNSTILE_SITE_KEY !== '' && CLOUDFLARE_TURNSTILE_SECRET_KEY !== ''
+);
+
 // Web Push (VAPID) keys. Generate a key pair with scripts/generate_vapid_keys.php.
 define('PUSH_VAPID_PUBLIC_KEY', $paymentConfig('PUSH_VAPID_PUBLIC_KEY'));
 define('PUSH_VAPID_PRIVATE_KEY', $paymentConfig('PUSH_VAPID_PRIVATE_KEY'));

@@ -109,6 +109,26 @@ class User
         return $user ?: null;
     }
 
+    public static function findMatchesByVerifiedEmail(string $email): array
+    {
+        $stmt = Database::getConnection()->prepare(
+            'SELECT DISTINCT u.* FROM utilisateurs u '
+            . 'LEFT JOIN parents p ON p.id = u.reference_id AND p.ecole_id = u.ecole_id '
+            . "AND u.role IN ('parent_ecole', 'parent_école') "
+            . 'WHERE LOWER(TRIM(u.email_contact)) = :contact_email '
+            . 'OR LOWER(TRIM(u.identifiant)) = :identifier_email '
+            . 'OR LOWER(TRIM(p.email)) = :parent_email '
+            . 'LIMIT 2'
+        );
+        $normalizedEmail = strtolower(trim($email));
+        $stmt->execute([
+            ':contact_email' => $normalizedEmail,
+            ':identifier_email' => $normalizedEmail,
+            ':parent_email' => $normalizedEmail,
+        ]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
     private static function assertAccountCapacity(string $role, ?int $schoolId, ?int $referenceId = null): void
     {
         if ($schoolId === null || $schoolId <= 0) {

@@ -222,6 +222,8 @@ class Router
                 ['App\\Controllers\\AuthController', 'register'],
                 ['App\\Controllers\\AuthController', 'forgotPassword'],
                 ['App\\Controllers\\AuthController', 'resetPassword'],
+                ['App\\Controllers\\AuthController', 'Google'],
+                ['App\\Controllers\\AuthController', 'GoogleCallback'],
                 ['App\\Controllers\\AuthController', 'logout'],
             ],
             true

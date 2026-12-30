@@ -10,6 +10,7 @@ use App\Models\PasswordReset;
 use App\Models\UserMessage;
 use App\Models\UserPresence;
 use App\Models\User;
+use App\Services\CloudflareTurnstile;
 use App\Services\PasswordResetMailer;
 
 class AuthController extends Controller
@@ -29,6 +30,19 @@ class AuthController extends Controller
             $portal = trim((string) ($_POST['portal'] ?? ''));
             if (!in_array($portal, ['parent', 'eleve', 'personnel'], true)) {
                 $portal = 'parent';
+            }
+
+            if (
+                CLOUDFLARE_TURNSTILE_ENABLED
+                && !$this->verifyTurnstileResponse((string) ($_POST['cf-turnstile-response'] ?? ''))
+            ) {
+                $this->view('auth/login', [
+                    'error' => 'La vérification Cloudflare n’a pas abouti. Réessayez.',
+                    'identifiant' => $identifiant,
+                    'portal' => $portal,
+                    'title' => APP_NAME,
+                ]);
+                return;
             }
 
             $user = User::authenticate($identifiant, $motDePasse, $portal);
@@ -74,6 +88,236 @@ class AuthController extends Controller
             'identifiant' => $identifiant,
             'portal' => $portal,
         ]);
+    }
+
+    public function google(): void
+    {
+        Auth::requireGuest();
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+            $this->redirect('/login');
+        }
+        if (
+            CLOUDFLARE_TURNSTILE_ENABLED
+            && !$this->verifyTurnstileResponse((string) ($_POST['cf-turnstile-response'] ?? ''))
+        ) {
+            $this->showGoogleLoginError('La vérification Cloudflare n’a pas abouti. Réessayez.');
+            return;
+        }
+        if (!GOOGLE_OAUTH_ENABLED) {
+            $this->showGoogleLoginError('La connexion Google n’est pas encore configurée.');
+            return;
+        }
+
+        $_SESSION['google_oauth_state'] = bin2hex(random_bytes(32));
+        $_SESSION['google_oauth_state_created_at'] = time();
+        $authorizationUrl = 'https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query([
+            'client_id' => GOOGLE_CLIENT_ID,
+            'redirect_uri' => GOOGLE_REDIRECT_URI,
+            'response_type' => 'code',
+            'scope' => 'openid email profile',
+            'state' => $_SESSION['google_oauth_state'],
+            'prompt' => 'select_account',
+        ], '', '&', PHP_QUERY_RFC3986);
+
+        header('Location: ' . $authorizationUrl);
+        exit;
+    }
+
+    public function googleCallback(): void
+    {
+        Auth::requireGuest();
+        $expectedState = (string) ($_SESSION['google_oauth_state'] ?? '');
+        $stateCreatedAt = (int) ($_SESSION['google_oauth_state_created_at'] ?? 0);
+        $receivedState = (string) ($_GET['state'] ?? '');
+        unset($_SESSION['google_oauth_state'], $_SESSION['google_oauth_state_created_at']);
+
+        if (
+            $expectedState === ''
+            || $receivedState === ''
+            || !hash_equals($expectedState, $receivedState)
+            || $stateCreatedAt <= 0
+            || $stateCreatedAt > time()
+            || time() - $stateCreatedAt > 600
+        ) {
+            $this->showGoogleLoginError('La demande de connexion Google a expiré. Réessayez.');
+            return;
+        }
+
+        if (!GOOGLE_OAUTH_ENABLED) {
+            $this->showGoogleLoginError('La connexion Google n’est pas encore configurée.');
+            return;
+        }
+
+        if (!empty($_GET['error'])) {
+            $this->showGoogleLoginError('La connexion Google a été annulée ou refusée.');
+            return;
+        }
+
+        $authorizationCode = trim((string) ($_GET['code'] ?? ''));
+        if ($authorizationCode === '') {
+            $this->showGoogleLoginError('Google n’a pas fourni de code de connexion valide.');
+            return;
+        }
+
+        try {
+            $token = $this->requestGoogleOAuth(
+                'https://oauth2.googleapis.com/token',
+                'POST',
+                ['Content-Type: application/x-www-form-urlencoded'],
+                http_build_query([
+                    'code' => $authorizationCode,
+                    'client_id' => GOOGLE_CLIENT_ID,
+                    'client_secret' => GOOGLE_CLIENT_SECRET,
+                    'redirect_uri' => GOOGLE_REDIRECT_URI,
+                    'grant_type' => 'authorization_code',
+                ], '', '&', PHP_QUERY_RFC3986)
+            );
+            $accessToken = trim((string) ($token['access_token'] ?? ''));
+            if ($accessToken === '') {
+                throw new \RuntimeException('Google did not return an access token.');
+            }
+
+            $profile = $this->requestGoogleOAuth(
+                'https://openidconnect.googleapis.com/v1/userinfo',
+                'GET',
+                ['Authorization: Bearer ' . $accessToken]
+            );
+        } catch (\RuntimeException $exception) {
+            error_log('Google OAuth sign-in failed: ' . $exception->getMessage());
+            $this->showGoogleLoginError('La vérification auprès de Google a échoué. Réessayez.');
+            return;
+        }
+
+        $email = strtolower(trim((string) ($profile['email'] ?? '')));
+        if (
+            !filter_var($email, FILTER_VALIDATE_EMAIL)
+            || !filter_var($profile['email_verified'] ?? false, FILTER_VALIDATE_BOOLEAN)
+        ) {
+            $this->showGoogleLoginError('Google n’a pas confirmé une adresse e-mail valide.');
+            return;
+        }
+
+        $users = User::findMatchesByVerifiedEmail($email);
+        if (count($users) > 1) {
+            $this->showGoogleLoginError(
+                'Plusieurs comptes sont associés à cette adresse Google. Contactez l’administration.'
+            );
+            return;
+        }
+        if ($users === []) {
+            $_SESSION['register_message'] = 'Adresse Google vérifiée. Complétez les informations pour créer votre compte.';
+            $_SESSION['register_old'] = [
+                'nom_complet' => trim((string) ($profile['name'] ?? '')),
+                'identifiant' => $email,
+            ];
+            $this->redirect('/register');
+        }
+
+        $user = $users[0];
+        if (($user['statut'] ?? '') !== 'Actif') {
+            $this->showGoogleLoginError('Votre compte n’est pas actif. Contactez l’administration.');
+            return;
+        }
+        if (($user['role'] ?? '') !== 'super_admin' && empty($user['ecole_id'])) {
+            $this->showGoogleLoginError('Votre compte n’est pas encore affecté à une école.');
+            return;
+        }
+
+        Auth::login($user);
+        if (($user['role'] ?? '') !== 'super_admin' && !empty($user['ecole_id'])) {
+            $_SESSION['location_consent_nonce'] = bin2hex(random_bytes(16));
+        }
+        UserPresence::recordLogin($user);
+        $this->redirect(
+            !empty($user['must_change_password'])
+                ? '/auth/changeInitialPassword'
+                : '/dashboard'
+        );
+    }
+
+    private function requestGoogleOAuth(string $url, string $method, array $headers, string $body = ''): array
+    {
+        $context = stream_context_create([
+            'http' => [
+                'method' => $method,
+                'header' => implode("\r\n", $headers),
+                'content' => $body,
+                'timeout' => 10,
+                'ignore_errors' => true,
+                'follow_location' => 0,
+                'max_redirects' => 0,
+            ],
+            'ssl' => [
+                'verify_peer' => true,
+                'verify_peer_name' => true,
+            ],
+        ]);
+        $responseBody = @file_get_contents($url, false, $context);
+        $statusLine = $http_response_header[0] ?? '';
+        if ($responseBody === false || !preg_match('/\s2\d\d\s/', $statusLine)) {
+            throw new \RuntimeException('Google OAuth endpoint returned an unsuccessful response.');
+        }
+
+        try {
+            $response = json_decode($responseBody, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            throw new \RuntimeException('Google OAuth endpoint returned invalid JSON.', 0, $exception);
+        }
+        if (!is_array($response)) {
+            throw new \RuntimeException('Google OAuth endpoint returned an invalid response.');
+        }
+
+        return $response;
+    }
+
+    private function showGoogleLoginError(string $error): void
+    {
+        $this->view('auth/login', [
+            'error' => $error,
+            'portal' => 'personnel',
+            'title' => APP_NAME,
+        ]);
+    }
+
+    private function verifyTurnstileResponse(string $token): bool
+    {
+        try {
+            return CloudflareTurnstile::verify($token);
+        } catch (\RuntimeException $exception) {
+            error_log('Cloudflare Turnstile verification failed: ' . $exception->getMessage());
+            return false;
+        }
+    }
+
+    private function sendWelcomeEmailForIdentifier(string $identifier, string $name, string $accountStatus): bool
+    {
+        $recipient = trim($identifier);
+        if (!filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
+            try {
+                $account = PasswordReset::findAccountByRecoveryIdentifier($identifier);
+                $recipient = trim((string) ($account['recovery_email'] ?? ''));
+            } catch (\PDOException $exception) {
+                error_log('Welcome email recipient lookup failed: ' . $exception->getMessage());
+                return false;
+            }
+        }
+
+        return $this->sendWelcomeEmailToAddress($recipient, $name, $accountStatus);
+    }
+
+    private function sendWelcomeEmailToAddress(string $recipient, string $name, string $accountStatus): bool
+    {
+        if (!filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
+            return false;
+        }
+
+        try {
+            PasswordResetMailer::sendWelcomeEmail($recipient, $name, $accountStatus);
+            return true;
+        } catch (\RuntimeException $exception) {
+            error_log('Welcome email delivery failed: ' . $exception->getMessage());
+            return false;
+        }
     }
 
     public function changeInitialPassword(): void
@@ -208,6 +452,14 @@ class AuthController extends Controller
                 }
             }
 
+            if (
+                $errors === []
+                && CLOUDFLARE_TURNSTILE_ENABLED
+                && !$this->verifyTurnstileResponse((string) ($_POST['cf-turnstile-response'] ?? ''))
+            ) {
+                $errors[] = 'La vérification Cloudflare n’a pas abouti. Réessayez.';
+            }
+
             if (empty($errors)) {
                 try {
                     $userData = [
@@ -257,6 +509,9 @@ class AuthController extends Controller
                 'agent_ecole' => 'Votre compte a été créé. Il est en attente d’affectation et de validation par l’administrateur de l’école.',
                 default => 'Votre compte a été créé. Il est en attente de validation par l’administration de votre école.',
             };
+            if (!$this->sendWelcomeEmailForIdentifier($identifiant, $nomComplet, $message)) {
+                $message .= ' Le courriel de bienvenue n’a pas pu être envoyé; vérifiez la configuration SMTP et l’adresse courriel associée.';
+            }
             $this->view('auth/register', [
                 'errors' => [],
                 'message' => $message,
@@ -350,6 +605,14 @@ class AuthController extends Controller
             'admin_identifier' => $adminIdentifier,
         ];
 
+        if (
+            $errors === []
+            && CLOUDFLARE_TURNSTILE_ENABLED
+            && !$this->verifyTurnstileResponse((string) ($_POST['cf-turnstile-response'] ?? ''))
+        ) {
+            $errors[] = 'La vérification Cloudflare n’a pas abouti. Réessayez.';
+        }
+
         if ($errors === []) {
             $db = Database::getConnection();
             try {
@@ -416,6 +679,16 @@ class AuthController extends Controller
                 } catch (\Throwable $notificationException) {
                     error_log('AuthController::registerSchool notification failed: ' . $notificationException->getMessage());
                     $notificationWarning = ' La demande est enregistrée, mais la notification à l’administration n’a pas pu être envoyée. Veuillez contacter KC_SMA.';
+                }
+
+                if (
+                    !$this->sendWelcomeEmailToAddress(
+                        $schoolEmail,
+                        $schoolName,
+                        'La demande de création de votre école est reçue et restera en attente de validation par le super-administrateur.'
+                    )
+                ) {
+                    $notificationWarning .= ' Le courriel de bienvenue n’a pas pu être envoyé; vérifiez la configuration SMTP.';
                 }
 
                 $temporaryCredentials = [];

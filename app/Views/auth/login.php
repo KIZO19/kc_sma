@@ -81,6 +81,11 @@ $portal = in_array($portal ?? 'parent', ['parent', 'eleve', 'personnel'], true) 
           <input class="form-check-input" type="checkbox" id="showPasswordCheckbox">
           <label class="form-check-label" for="showPasswordCheckbox">Afficher le mot de passe</label>
         </div>
+        <?php if (CLOUDFLARE_TURNSTILE_ENABLED): ?>
+          <div class="mb-3">
+            <div class="cf-turnstile" data-sitekey="<?= htmlspecialchars(CLOUDFLARE_TURNSTILE_SITE_KEY, ENT_QUOTES, 'UTF-8') ?>"></div>
+          </div>
+        <?php endif; ?>
         <div class="row">
           <div class="col-8"></div>
           <div class="col-4">
@@ -94,11 +99,25 @@ $portal = in_array($portal ?? 'parent', ['parent', 'eleve', 'personnel'], true) 
       <p class="mb-0">
         <a href="<?= BASE_URL ?>/register" class="text-center">Créer un compte</a>
       </p>
+      <div class="text-center my-3"><span class="text-muted small">ou</span></div>
+      <form action="<?= BASE_URL ?>/auth/google" method="post">
+        <?php if (CLOUDFLARE_TURNSTILE_ENABLED): ?>
+          <div class="mb-3">
+            <div class="cf-turnstile" data-sitekey="<?= htmlspecialchars(CLOUDFLARE_TURNSTILE_SITE_KEY, ENT_QUOTES, 'UTF-8') ?>"></div>
+          </div>
+        <?php endif; ?>
+        <button type="submit" class="btn btn-outline-secondary w-100">
+          <i class="bi bi-google me-2" aria-hidden="true"></i>Se connecter avec Google
+        </button>
+      </form>
     </div>
   </div>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
-<script src="<?= BASE_URL ?>/assets/adminlte.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous" defer></script>
+<script src="<?= BASE_URL ?>/assets/adminlte.min.js" defer></script>
+<?php if (CLOUDFLARE_TURNSTILE_ENABLED): ?>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+<?php endif; ?>
 <script>
   document.addEventListener('DOMContentLoaded', function () {
     const portalField = document.getElementById('loginPortal');
